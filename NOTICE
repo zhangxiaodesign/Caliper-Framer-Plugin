@@ -1,0 +1,62 @@
+Caliper
+Copyright (c) 2026 zhangxiaodesign
+https://github.com/zhangxiaodesign/Caliper-Framer-Plugin
+
+The source code in this repository is licensed under the MIT + No Capture License (MITNC-1.1)
+(see LICENSE). The exceptions below are not covered by that licence.
+
+--------------------------------------------------------------------------
+Caliper name and logo
+--------------------------------------------------------------------------
+
+The Caliper name and logo are not covered by the MIT + No Capture License (MITNC-1.1). This
+includes public/icon.svg, assets/brand/caliper-icon.svg and the Elliot
+wordmark in src/ui/SettingsPanel.tsx. They belong to zhangxiaodesign.
+
+If you publish a fork or derivative work:
+  - credit this project as the source, with a link to the repository
+    above, and keep the copyright notice in LICENSE;
+  - give it a different name;
+  - give it a different icon.
+
+--------------------------------------------------------------------------
+Material Icons
+--------------------------------------------------------------------------
+
+The interface icons in src/ui/Icons.tsx are derived from Material Icons
+(Rounded style) by Google.
+
+  Copyright Google LLC
+  Licensed under the Apache License, Version 2.0
+  Full licence text: LICENSES/Apache-2.0.txt
+  https://www.apache.org/licenses/LICENSE-2.0
+  https://github.com/google/material-design-icons
+
+The icon paths were exported from the Figma Community file "Material
+Design Icons" and inlined as React components. Some icons have been
+resized or re-coloured.
+
+--------------------------------------------------------------------------
+Third-party logos
+--------------------------------------------------------------------------
+
+The social and service logos used in the Settings panel belong to their
+respective owners and are not covered by the MIT + No Capture License (MITNC-1.1):
+
+  - Instagram logo (src/ui/SettingsPanel.tsx), Instagram / Meta
+  - GitHub logo (src/ui/SettingsPanel.tsx), GitHub, Inc.
+  - Xiaohongshu (RedNote) logo (src/assets/rednote-logo-outline.svg),
+    Xiaohongshu
+
+They are used only to link to the author's profiles. The Instagram and
+GitHub glyphs are taken from Material Design Icons by Pictogrammers.
+
+--------------------------------------------------------------------------
+External Framer dependency
+--------------------------------------------------------------------------
+
+@framer/plugin is an external dependency supplied by Framer. Its published
+package does not declare a licence. The dependency is not covered by this
+project's MITNC-1.1 License and is not relicensed by this repository. The package
+is not vendored here; check its terms separately when distributing a bundle
+that includes its code.

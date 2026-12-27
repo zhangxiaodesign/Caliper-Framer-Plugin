@@ -1,0 +1,3993 @@
+/* ── Caliper 主界面 ───────────────────────────────────────── */
+
+/* ── 控件尺寸基线───────────────────────
+   @framer/plugin 的 framer.css 给 input/button/textarea/select
+   有【两条】强制布局的规则(第 87 行 + 第 341 行):
+     width:134px · flex-shrink:0 · height:30px(87 行)
+     width:100% · justify-content:center · font-weight:600(341 行)
+   那套尺寸是给 Framer 自己的宽面板设计的,在 300px 插件里必然挤爆,
+   居中 + overflow:hidden 还会把文字从两头裁没。
+   这里一次性还原成「按内容 HUG、允许收缩、左对齐」。
+   🔴 基线必须挂在【所有渲染根】上 —— .panel / .popover / .dialog,
+   以后新增 portal 要同步加;挂在某个页面容器上就会像 R14 一样漏掉
+   SplitPane 审计抽屉、底栏、弹窗。
+   🔴 只动布局,不动视觉:底色 / hover / 圆角仍然用 framer.css 的。
+   🔴 需要居中的按钮显式声明 `.btn-center`(Sync site / 弹窗动作等)。
+   需要 FILL 或固定宽的地方,由那个控件自己显式声明。 */
+/* 🔴 用 :where() 把基线特异性压到 0 —— 不用 :where() 的话
+   `.panel button`(0,1,1)会压掉 `.picker-item`(0,1,0)的 width:100% 和
+   space-between,弹层里的 variable 行会缩成内容宽、左右两端糊在一起。
+   基线只该盖过 framer.css 的**元素级**规则,不该跟任何类规则打架。 */
+:where(.panel, .popover, .dialog) input,
+:where(.panel, .popover, .dialog) button,
+:where(.panel, .popover, .dialog) textarea,
+:where(.panel, .popover, .dialog) select {
+  width: auto;
+  min-width: 0;
+  flex-shrink: 1;
+  justify-content: flex-start;
+  font-weight: var(--caliper-weight-regular);
+}
+
+/* 高度同样收一条基线:设计稿控件高 22px,不许再吃 framer.css 的 30px。
+   ⚠️ 不含 textarea —— .io-text 需要 40px + 手动拉伸。
+   checkbox 有 framer.css 自己的 14×14(input[type=checkbox],0,1,1),
+   基线(0,0,1)够不着它,天然保留原生外观。 */
+:where(.panel, .popover, .dialog) input,
+:where(.panel, .popover, .dialog) button,
+:where(.panel, .popover, .dialog) select {
+  height: 22px;
+}
+
+:where(.panel, .popover, .dialog) textarea {
+  height: auto;
+  overflow: auto;
+}
+
+/* 焦点环基线——
+   framer.css 第 103 行给 input/button/textarea/select 一律 `outline: none`,
+   面板里绝大多数按钮因此键盘聚焦时零反馈。
+   🔴 只收 button / summary:input 和 select 已有 framer.css 第 124-127 行的
+   `box-shadow: inset 0 0 0 1px tint`,再加一圈会变双环;textarea(.io-text)
+   有自己的 border-color 处理。
+   🔴 特异性刻意压在 (0,1,1):后面 `.cell-face:focus-visible`(635,0,2,0)与
+   `.tabs button:focus-visible`(248,0,2,1)照旧压得过它,两处专属处理不变。 */
+:where(.panel, .popover, .dialog) :is(button, summary):focus-visible {
+  outline: 2px solid var(--framer-color-tint);
+  outline-offset: 1px;
+}
+
+/* 数字等宽基线 —— 面板里几乎每个数字都会变(覆盖率 % · 逐断点值 · 用量 (n) ·
+   审计计数 · 九宫格数值 · 以数字命名的 variable 名),比例数字会让它们
+   每变一位就抖一次布局。和控件基线同一套判据:挂在【所有渲染根】上。
+   font-variant-numeric 会继承,所以三个根一挂就全覆盖,包括 portal 出去的弹层。 */
+:where(.panel, .popover, .dialog) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* checkbox 在 flex 行里不许被收缩(基线 flex-shrink:1 会压到它) */
+.check-row input {
+  flex-shrink: 0;
+  /* 光学补偿 —— flex-start 后勾选框比第一行文字视觉重心高一点点,
+     这个 margin-top 把勾选框压回第一行 cap height 的中线(渲染台量,取整)。 */
+  margin-top: 1px;
+}
+
+/* 需要居中的按钮显式声明 —— 默认左对齐,不许靠 framer.css 的 center
+   (居中 + overflow:hidden = 内容被两头裁掉,R15 就是那样挂的) */
+.btn-center {
+  justify-content: center;
+}
+
+/* ── 破坏性动作警示色──────────────────────
+   单值 #EF4444(用户 2026-08-14 定),深浅共用;底色由 color-mix
+   按 14% / hover 20% 混出。 */
+:root {
+  /* 令牌层:值 = 原字面量,逐像素零变化。颜色 5 · 字号 4 · 圆角 4 · 间距 12 · 字重 3 */
+  --caliper-danger: #ef4444;   /* 已存在,不动 */
+  --caliper-warning: #d97706;
+  --caliper-success: #10b981;
+  --caliper-on-tint: #fff;
+  --caliper-text-quaternary: #808080;
+  --caliper-font-9: 9px;
+  --caliper-font-10: 10px;
+  --caliper-font-11: 11px;
+  --caliper-font-12: 12px;
+  --caliper-radius-4: 4px;
+  --caliper-radius-6: 6px;
+  --caliper-radius-7: 7px;
+  --caliper-radius-pill: 999px;
+  --caliper-space-1: 1px;
+  --caliper-space-2: 2px;
+  --caliper-space-3: 3px;
+  --caliper-space-4: 4px;
+  --caliper-space-5: 5px;
+  --caliper-space-6: 6px;
+  --caliper-space-7: 7px;
+  --caliper-space-8: 8px;
+  --caliper-space-9: 9px;
+  --caliper-space-10: 10px;
+  --caliper-space-12: 12px;
+  --caliper-space-16: 16px;
+  --caliper-weight-regular: 400;
+  --caliper-weight-medium: 500;
+  --caliper-weight-semibold: 600;
+}
+
+/* 按钮式破坏性动作:红字 + 14% 红底;hover 提到 20%;disabled 不掉红 */
+.danger {
+  color: var(--caliper-danger);
+  background: color-mix(in srgb, var(--caliper-danger) 14%, transparent);
+}
+
+.danger:not(:disabled):hover,
+.danger:not(:disabled):focus,
+.danger:not(:disabled):active {
+  background: color-mix(in srgb, var(--caliper-danger) 20%, transparent);
+}
+
+.danger:disabled {
+  background: color-mix(in srgb, var(--caliper-danger) 14%, transparent);
+  opacity: 0.5;
+}
+
+/* `.link` = 文字链接:蓝字、无底、无圆角。
+   之前只有 .io-links(1617)和 .preset-modified-row button.link(1726)各写了一份,
+   其余六处漏掉,吃到 framer.css 第 340 行 button 的 bg-tertiary 灰底 + 第 100 行的 8px 圆角。
+   🔴 只收「它不是一个填充按钮」这件事;height / padding / 具体颜色仍交给各自上下文
+   (.audit-expander 2610 与 .audit-locate 2662 在后面各自改回正文色 / tertiary,
+   同特异性靠后者胜出,不受影响)。 */
+.link {
+  background: none;
+  border: none;
+  border-radius: 0;
+  color: var(--framer-color-tint);
+}
+
+/* ── 折叠头共用件──────────────────────────────────
+   列表折叠头(Layer 分区头 · Preset 行/属性头 · Library/审计分组头)
+   合并成一个组件后,user-select 与「深色无底色」收敛成**一条**规则,
+   不再逐个列举类名 —— 每加一个新的折叠行,不需要再去两三处补名字。
+   framer.css 深色模式三档特异性(0,1,1 / :hover / :focus)压得住单个类,
+   所以 !important 只钉 background;color 留给 hover 自己。 */
+.collapsible-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  border: none;
+  cursor: pointer;
+  font-weight: var(--caliper-weight-medium);
+  text-align: left;
+  /* 整行是展开/折叠开关的标题 —— 连续快点是「双击选字」不是交互意图,
+     禁止文本选中;variable 名 / 数值这些用户可能想复制的文字不在此列。 */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tf .collapsible-header,
+.tf .collapsible-header:not(:disabled):hover,
+.tf .collapsible-header:not(:disabled):focus {
+  background: none !important;
+}
+
+/* 折叠三角:共用一套—— 展开态 rotate(90deg) 表「向下」。
+   <summary> 变体由 details[open] 驱动,见下方 .lib-group > summary .tri。 */
+.collapsible-header .tri {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--framer-color-text-tertiary);
+  transition: transform 0.12s ease;
+}
+
+.collapsible-header .tri.open {
+  transform: rotate(90deg);
+}
+
+.collapsible-header .tri svg {
+  display: block;
+}
+
+/* ── Caliper 外壳:固定三行(TabBar / content / BottomBar)────────
+   设计稿就是固定外壳,只有内容区滚动。之前把 TabBar 放进滚动流靠
+   position:sticky 兜底,内容一长就把切换器压住 —— 不要再改回去。 */
+.panel {
+  display: grid;
+  grid-template-rows: auto 1fr auto;   /* TabBar / content / BottomBar */
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  padding: 0;
+  gap: 0;
+}
+
+.panel > .content {
+  overflow-y: auto;
+  min-height: 0;   /* 关键:不写这条,1fr 会被内容撑破 */
+}
+
+/* 顶层标签栏 —— 设计稿 TabBar:38 高,灰色轨道圆角 6,选中块圆角 4 */
+.tabs {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  box-sizing: border-box;
+  padding: var(--caliper-space-6) var(--caliper-space-12);
+  background: var(--framer-color-bg);
+
+  /* 译文长了不顶宽窗口,只让这一条横滑 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* Frame 6 —— 灰色轨道 */
+.tabs-track {
+  display: flex;
+  gap: var(--caliper-space-2);
+  padding: var(--caliper-space-2);
+  border-radius: var(--caliper-radius-6);
+  background: var(--framer-color-bg-tertiary);
+}
+
+.tabs button {
+  width: auto;
+  height: 22px;
+  padding: 0 var(--caliper-space-10);
+  background: none;
+  border: none;
+  /* 选中块圆角 4 —— 不是 999px 全圆 */
+  border-radius: var(--caliper-radius-4);
+  color: var(--framer-color-text-tertiary);
+  cursor: pointer;
+  white-space: nowrap;
+  /* 设计稿:标签 11px Semi Bold */
+  font-size: var(--caliper-font-11);
+  font-weight: var(--caliper-weight-semibold);
+  /* 基线默认左对齐;分段标签本来就是居中块,显式声明 */
+  justify-content: center;
+}
+
+/* 选中块 = 白底 + 轻微阴影 */
+.tabs button.active {
+  color: var(--framer-color-text);
+  background: var(--framer-color-bg);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+}
+
+/* 键盘可达:Tab 能聚焦,焦点环用 stroke/focus 同款 tint */
+.tabs button:focus-visible {
+  outline: 2px solid var(--framer-color-tint);
+  outline-offset: -2px;
+}
+
+/* 第 4b 期:顶栏右侧「缩成小条」图标按钮 —— 复用 .dismiss 的图标按钮外观,
+   和标签同一行,不新增一行;margin-left:auto 把它顶到最右。 */
+.tabs .strip-toggle {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* ── 小条模式────────────────────────────────────
+   窗口内容区请求约 240×28。11-09 真机:用户手动拖过窗口尺寸之后 showUI 的
+   尺寸不再生效(关掉重开也不恢复),所以这里只保证「一行、顶部对齐、不撑开」——
+   多出来的高度留白,绝不让小条被拉满或换成第二种布局。 */
+.panel.strip-panel {
+  grid-template-rows: auto;
+  align-content: start;
+  overflow: hidden;
+}
+
+.strip {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-8);
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  flex: 0 0 auto;
+  padding: 0 var(--caliper-space-8);
+  background: var(--framer-color-bg);
+  border: none;
+  border-radius: 0;
+  color: var(--framer-color-text-secondary);
+  font-size: var(--caliper-font-11);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.strip:hover {
+  background: var(--framer-color-bg-tertiary);
+}
+
+.strip:focus-visible {
+  outline: 2px solid var(--framer-color-tint);
+  outline-offset: -2px;
+}
+
+.strip.error {
+  color: var(--caliper-danger);
+}
+
+.strip-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strip-expand {
+  flex: 0 0 auto;
+  color: var(--framer-color-text-tertiary);
+}
+
+.tf {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: var(--caliper-space-10) var(--caliper-space-12) var(--caliper-space-16);
+}
+
+.tf section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-6);
+}
+
+.tf h3 {
+  margin: 0;
+  font-size: var(--caliper-font-11);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--framer-color-text-tertiary);
+}
+
+/* 选中图层的标题行 —— 设计稿 title-row:名字左(sentence case,正文色),
+   右侧断点 · 布局类型。不许再吃 .tf h3 的全大写小字。 */
+.selection-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--caliper-space-8);
+  min-width: 0;
+}
+
+/* C:单选 Layer 的 context 跟随实际内容滚动容器(.panel > .content)。
+   横向铺满内容区，避免滚动内容从标题两侧或文字下方透出；空选/多选不加此类。 */
+.selection-title-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  margin: 0 calc(-1 * var(--caliper-space-12));
+  padding: 0 var(--caliper-space-12) var(--caliper-space-6);
+  background: var(--framer-color-bg);
+  border-bottom: 1px solid var(--framer-color-divider);
+}
+
+.tf h3.selection-name {
+  margin: 0;
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-medium);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--framer-color-text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-context {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tf .row {
+  display: flex;
+  gap: var(--caliper-space-6);
+  align-items: center;
+}
+
+.tf .row input {
+  flex: 1;
+}
+
+.tf .row button {
+  padding: 0 var(--caliper-space-10);
+  white-space: nowrap;
+}
+
+.banner {
+  padding: var(--caliper-space-6) var(--caliper-space-8);
+  border-radius: var(--caliper-radius-6);
+  background: var(--framer-color-bg-secondary);
+  font-size: var(--caliper-font-11);
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-3);
+}
+
+.banner.warn,
+.banner .warn {
+  color: var(--caliper-warning);
+}
+
+/* 孤儿提示栏 —— 对齐设计稿 Banner/tone=unresolved(500:1543,260×56)。
+   容器继承 .banner(bg-secondary · radius 6 · padding 6/8),纵向 gap 6;
+   消息行 = ⚠ 14×14(与文字同色)+ 琥珀文案;动作行 = 右对齐单个 Clear…(.link)。 */
+.lib-unresolved {
+  gap: var(--caliper-space-6);
+}
+
+.lib-unresolved .banner-message {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--caliper-space-6);
+  min-width: 0;
+}
+
+.lib-unresolved .banner-message svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--caliper-warning); /* 与消息文字同色(设计稿:图标和文字同色) */
+}
+
+.lib-unresolved .banner-message span {
+  min-width: 0;
+}
+
+.lib-unresolved .banner-action {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 合并提示条 —— 三条(只读 / 写盘失败 / 孤儿)压成最多一行,
+   单条保留琥珀横幅视觉(孤儿单条仍带 ⚠);≥2 条 / 单条只读走 Details 弹窗。 */
+.lib-issues {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--caliper-space-6);
+}
+
+.lib-issues .banner-message {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--caliper-space-6);
+  min-width: 0;
+}
+
+.lib-issues .banner-message svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--caliper-warning);
+}
+
+.lib-issues .banner-message span {
+  min-width: 0;
+}
+
+.lib-issues .banner-action {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* variable 列表 */
+.variable {
+  border-left: 2px solid var(--framer-color-divider);
+  padding: var(--caliper-space-4) 0 var(--caliper-space-6) var(--caliper-space-8);
+  font-size: var(--caliper-font-11);
+}
+
+/* cursor 由 .collapsible-header 提供,这里不再单独写 */
+.variable summary code {
+  color: var(--framer-color-text-tertiary);
+  font-size: var(--caliper-font-10);
+}
+
+.values {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-3);
+  margin: 6px 0;
+}
+
+.value {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+  color: var(--framer-color-text);
+}
+
+.value > span:first-child {
+  flex: 0 0 90px;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+.value input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  color: inherit;
+}
+
+.variable-clear-wrap {
+  display: inline-flex;
+  flex: 0 0 18px;
+}
+
+.variable-clear-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none !important;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* 订正(规划方 2026-09-06):这里必须带 !important。
+   上面 的 `button:disabled, button:disabled * { cursor: not-allowed !important }`
+   是 (0,1,1)+!important —— 不带 !important 的声明**永远压不过带 !important 的**,
+   跟特异性高低无关。所以原来的 `cursor: default` 从来没生效过,禁用的清除图标
+   实际显示的就是 not-allowed(owner 走查第 7 条「看起来很吓人好像出错了一样」)。
+   判据和下面 的 `.tf .cell-face:disabled` 完全一样:(0,2,0)+!important
+   压得过 (0,1,1)+!important。子元素那条也要,否则图标本身仍然吃到全局规则。 */
+.variable-clear-value:disabled,
+.variable-clear-value:disabled * {
+  opacity: 0.45;
+  cursor: default !important;
+}
+
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-1);
+  padding: var(--caliper-space-3) 0;
+  border-top: 1px solid var(--framer-color-divider);
+}
+
+.usage .link {
+  align-self: flex-start;
+  margin: 0;
+}
+
+.usage .link:disabled {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* ── 方框控件 ───────────────────────────────────────────────── */
+
+.box-control {
+  border-top: 1px solid var(--framer-color-divider);
+  padding-top: var(--caliper-space-7);
+}
+
+/* 嵌入 LayerSection 时标题行在分区折叠头里,这里不再需要分隔线 */
+.box-control.headless {
+  border-top: none;
+  padding-top: 0;
+}
+
+.box-head {
+  display: flex;
+  align-items: center;
+  font-size: var(--caliper-font-11);
+  margin-bottom: 5px;
+}
+
+/* 统一 / 分别 —— 只切换哪一层生效，不改布局 */
+.seg {
+  display: flex;
+  gap: var(--caliper-space-2);
+  padding: var(--caliper-space-2);
+  border: 1px solid var(--framer-color-divider);
+  /* 分段控件外框，和内部选中态同心 */
+  border-radius: var(--caliper-radius-pill);
+}
+
+.seg button {
+  height: 18px;
+  padding: 0 var(--caliper-space-9);
+  background: none;
+  border: none;
+  border-radius: var(--caliper-radius-pill);
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+  cursor: pointer;
+}
+
+.seg button.on {
+  background: var(--framer-color-tint);
+  color: var(--caliper-on-tint);
+}
+
+/* Library 内部分段(Variables / Presets)—— 设计稿 SegmentedControl:无外框
+   B8 的 content 列 gap 8:分段 / 工具条 / 分组 / 行之间都是 8 */
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-8);
+}
+
+.library-seg {
+  align-self: flex-start;
+}
+
+.library-seg button {
+  height: 18px;
+  padding: 0 var(--caliper-space-9);
+  border-radius: var(--caliper-radius-pill);
+  font-size: var(--caliper-font-10);
+}
+
+/* 四周分量环绕中间的「统一」格。布局恒定，不随模式变化。 */
+.box-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--caliper-space-3);
+}
+
+.box-spacer {
+  /* 占位，让四边落在十字位置上 */
+}
+
+.box-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--caliper-space-3);
+}
+
+/* ── 格子 ───────────────────────────────────────────────────── */
+
+.slot-cell {
+  min-width: 0;
+  position: relative;
+}
+
+/* FILL 的格子 —— 必须用 .tf .cell-face(0,2,0)压过基线的 .tf button(0,1,1)。
+   否则方框控件的九宫格会缩成内容宽,这是 基线落地时的回归。 */
+.tf .cell-face {
+  width: 100%;
+  height: 22px;
+  padding: 0 var(--caliper-space-4);
+  font-size: var(--caliper-font-10);
+  border-radius: var(--caliper-radius-4);
+  border: 1px solid var(--framer-color-divider);
+  background: var(--framer-color-bg);
+  color: var(--framer-color-text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 基线默认左对齐;九宫格是方块,内容要居中 */
+  justify-content: center;
+}
+
+/* disabled 的 button 不派发 mouseover —— 外层 span 承载 tooltip,
+   宽度必须跟 cell-face 一致,不能把九宫格挤变形 */
+.cell-disabled-wrap {
+  display: block;
+  width: 100%;
+}
+
+/* 禁用态不许显示手型 —— pointer 的含义是「这里能点」,
+   禁用控件显示手型 = 界面在撒谎。全项目统一收口,不许散落各写一份。 */
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled,
+button:disabled * {
+  cursor: not-allowed !important;
+}
+
+/* 禁用**格子**用默认箭头,不要 not-allowed —— 用户实测 not-allowed
+   视觉过重、还挡住 hover tip。只放宽九宫格格子(专用类,不是全局回退);
+   其它禁用控件维持 not-allowed(操作规范 判据)。
+   .tf .cell-face(0,2,0)+!important 压得过 button:disabled(0,1,1)+!important。 */
+.tf .cell-face:disabled,
+.tf .cell-face:disabled * {
+  cursor: default !important;
+}
+
+.cell-face:hover:not(:disabled) {
+  border-color: var(--framer-color-tint);
+}
+
+.cell-face.bound {
+  background: var(--framer-color-tint);
+  border-color: var(--framer-color-tint);
+  color: var(--caliper-on-tint);
+}
+
+.cell-face.mixed {
+  color: var(--framer-color-text-tertiary);
+  font-style: italic;
+}
+
+/* binding=empty:没有任何值 —— 「—」用 tertiary 灰字(设计稿 SlotCell 变体) */
+.cell-face.empty {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* binding=unresolved:绑定的 variable 已删除 —— 琥珀描边 + 琥珀字 + ⚠(设计稿变体) */
+.cell-face.unresolved {
+  background: var(--framer-color-bg);
+  border-color: var(--caliper-warning);
+  border-style: solid;
+  color: var(--caliper-warning);
+}
+
+/* 焦点环 —— 设计稿 focus 态:未绑定类统一用 tint 描边 */
+.cell-face:focus-visible {
+  outline: none;
+  border-color: var(--framer-color-tint);
+}
+
+.cell-face.unresolved:focus-visible {
+  border-color: var(--caliper-warning);
+}
+
+/* 浮层打开时来源格高亮选中态 —— 叠加圆环,不替换 bound 的实心填充,
+   已绑 / 未绑 / mixed 格打开浮层时都认得出(2026-12-22 owner 真机反馈) */
+.cell-face.cell-open {
+  border-color: var(--framer-color-tint);
+  box-shadow:
+    0 0 0 2px var(--framer-color-tint),
+    0 0 0 5px color-mix(in srgb, var(--framer-color-tint) 30%, transparent);
+}
+
+/* 未绑格打开时再垫一层轻底色(已绑格保留实心 tint,不被洗淡) */
+.cell-face.cell-open:not(.bound):not(.mixed) {
+  background: color-mix(in srgb, var(--framer-color-tint) 8%, var(--framer-color-bg));
+}
+
+/* ── 格子的弹出选择器 ───────────────────────────────────────── */
+
+.slot-picker {
+  /* Layer / Preset / + Add property 三个入口复用同一固定宽度外壳。
+     详情不再住在这个弹层里(R26b 的底部共享详情条已由贴行的 hover card 取代),
+     外框因此不会随 hover 内容收放;viewport 上限保证 300px 窄窗仍留出边距。 */
+  width: 240px;
+  max-width: calc(100vw - var(--caliper-space-12));
+  box-sizing: border-box;
+}
+
+.picker-raw {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-5);
+  padding: var(--caliper-space-1) var(--caliper-space-3);
+}
+
+/* 输入框 focus ring —— 用 outline + outline-offset,不许用 border
+   (border 会挤位移,定过);行内留出 2px 纵向空间,ring 画得下,
+   不会被弹层滚动容器 / 底部详情条裁掉。 */
+.picker-raw,
+.picker-new {
+  padding-top: var(--caliper-space-2);
+  padding-bottom: var(--caliper-space-2);
+}
+
+.picker-raw-input:focus,
+.picker-new-input:focus {
+  outline: 2px solid var(--framer-color-tint);
+  outline-offset: 1px;
+}
+
+.picker-raw span {
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+.picker-raw input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+}
+
+/* 第 7 行 D:尺寸值解析失败 —— 复用现有输入框,只加红框提示 */
+.picker-raw-input.invalid {
+  outline: 2px solid var(--caliper-danger);
+  outline-offset: 1px;
+}
+
+/* B1:variable 值输入框里的算式解析失败 —— 和尺寸输入同一种红框提示 */
+.variable-value-input.invalid {
+  outline: 2px solid var(--caliper-danger);
+  outline-offset: 1px;
+}
+
+/* 尺寸 / Grid 分区按 2 列排布，每格上方带短标签 */
+.size-row,
+.grid-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--caliper-space-4);
+}
+
+.grid-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+  min-width: 0;
+}
+
+.grid-cell-label {
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-sep {
+  height: 1px;
+  background: var(--framer-color-divider);
+  margin: 3px 0;
+}
+
+.picker-item {
+  width: 100%;
+  height: 22px;
+  padding: 0 var(--caliper-space-6);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--caliper-space-6);
+  background: none;
+  border: none;
+  border-radius: var(--caliper-radius-4);
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text);
+  cursor: pointer;
+  text-align: left;
+}
+
+/* variable 名允许收缩，右侧阶梯保持完整；长名不再撑宽 picker 的命中边界。 */
+.picker-variable-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-item > .variable-value {
+  flex: 0 0 auto;
+}
+
+.picker-item:hover:not(:disabled) {
+  background: var(--framer-color-bg-secondary);
+}
+
+/* Variable picker hover card 打开期间,active row 保持与 hover 同款底色 ——
+   指针移进卡片(滚动/编辑)后仍能确认卡片属于哪个 variable。
+   语义 class,由 activeId 推导,不依赖 :hover;只加底色,不动字色/字重,
+   因此 bound(.on)/冲突等既有行状态优先级不变。 */
+.picker-item.active-preview:not(:disabled) {
+  background: var(--framer-color-bg-secondary);
+}
+
+.picker-item.on {
+  color: var(--framer-color-tint);
+  font-weight: var(--caliper-weight-semibold);
+}
+
+.picker-item code {
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+.picker-item.create {
+  justify-content: flex-start;
+  color: var(--framer-color-tint);
+}
+
+.picker-item:disabled {
+  color: var(--framer-color-text-tertiary);
+}
+
+.picker-empty {
+  padding: var(--caliper-space-3) var(--caliper-space-6);
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+/* ── 算式输入─────────────────────────────────
+
+   同一个输入框里「打字即搜索」:菜单多一栏进算式框,右侧浅色的 = 就是
+   快捷键提示(Mac 菜单那种写法);键盘高亮只加底色,不动字色 / 字重,
+   所以 bound(.on)/ 冲突等既有行状态优先级不变。 */
+
+.picker-item.expr-entry > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-item-hint {
+  flex: 0 0 auto;
+  color: var(--framer-color-text-tertiary);
+  font-size: var(--caliper-font-10);
+}
+
+.picker-item.kb-active:not(:disabled) {
+  background: var(--framer-color-bg-secondary);
+}
+
+/* 算式实时结果:单独包一层 —— 旧的底部常驻详情条已删,这里只在算式框里出现 */
+.picker-expr-preview {
+  border-top: 1px solid var(--framer-color-divider);
+}
+
+.picker-expr-preview .picker-detail {
+  border-top: none;
+}
+
+/* 断点格里的算式框:比数字框宽,长算式才看得见 */
+.picker-detail-bp-input.expr {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 6em;
+}
+
+/* 解析失败:和 .picker-raw-input.invalid / .variable-value-input.invalid 同一套红 */
+.picker-detail-bp-input.invalid {
+  border-bottom-color: var(--caliper-danger);
+  outline: 1px solid var(--caliper-danger);
+  outline-offset: 0;
+}
+
+/* 卡片里的匹配列表:不另开弹层,跟着这一格往下排,超高自己滚 */
+.picker-detail-match {
+  display: flex;
+  flex-direction: column;
+  max-height: 96px;
+  overflow-y: auto;
+  border-top: 1px solid var(--framer-color-divider);
+}
+
+.picker-new {
+  display: flex;
+  gap: var(--caliper-space-4);
+}
+
+.picker-new input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+}
+
+.picker-new button {
+  width: auto;
+  padding: 0 var(--caliper-space-8);
+  justify-content: center;
+}
+
+/* ── variable 行紧凑化 ─────────────────────────────────────────── */
+
+/* VariableRow 的 summary 已改走 CollapsibleHeader —— flex 基础由
+   .collapsible-header 提供,这里只留 variable 专属的覆盖(名字与值列 baseline
+   对齐、值列推到右端)。不许再单独写一套 flex。 */
+.lib-variable > summary {
+  /* 基类 .collapsible-header 已是 flex-start —— summary 里有三个子元素
+     (三角 / 名字行 / 值列),space-between 会把中间的名字推到中间。
+     去掉它,由名字行 flex:1 1 auto 把值列顶到右端。 */
+  align-items: baseline;
+  gap: var(--caliper-space-8);
+}
+
+/* summary 变体的三角旋转由 details[open] 驱动,和 .lib-group 同一套 */
+.lib-variable > summary {
+  list-style: none;
+}
+
+.lib-variable > summary::-webkit-details-marker {
+  display: none;
+}
+
+.lib-variable > summary .tri {
+  transform: rotate(90deg);
+}
+
+.lib-variable:not([open]) > summary .tri {
+  transform: none;
+}
+
+.variable-name {
+  font-weight: var(--caliper-weight-semibold);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 之二:名字仍是自动格式的(如 gap.24-20-16 / space.6)用次要文字颜色。
+   现有 token,不新增颜色 —— 和 (n) 用量同一条次要层级。 */
+.variable-name.auto-named {
+  color: var(--framer-color-text-secondary);
+}
+
+/* variable 名后跟 (12) —— tertiary、只算当前页、0 也显示 */
+.variable-name-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--caliper-space-4);
+  min-width: 0;
+  /* 名字行 grow 把右侧值列顶到右端,不再靠 summary 的 space-between */
+  flex: 1 1 auto;
+}
+
+.variable-usage {
+  flex: 0 0 auto;
+  color: var(--framer-color-text-tertiary);
+  font-size: var(--caliper-font-10);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Delete 图标按钮 —— 无底色、只红字,和 .danger-link 同一判据
+   (纯图标式破坏性动作不加底色,见操作规范 ) */
+.danger-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;           /* 22 → 18,高度保持 22(行高节奏不变) */
+  height: 22px;
+  padding: 0;
+  background: none !important;   /* 深色模式下 framer.css button 底色(0,1,1)压得住单个类(0,1,0) */
+  border: none;
+  border-radius: var(--caliper-radius-4);
+  color: var(--caliper-danger);
+}
+
+.danger-icon:not(:disabled):hover,
+.danger-icon:not(:disabled):focus {
+  background: none !important;   /* 三档一起钉,只钉 background,color 留给 hover 自己 */
+  color: var(--caliper-danger);
+}
+
+/* `.tf .row button` 会给所有行内按钮 0 10px padding —— 图标按钮必须钉成 22×22 无内边距 */
+.tf .row button.danger-icon {
+  width: 18px;
+  padding: 0;
+}
+
+.rename {
+  flex: 1;
+}
+
+/* 中间的「统一」格 —— 视觉上要能一眼认出它是总控 */
+.slot-cell.center .cell-face {
+  border-style: solid;
+  border-width: 2px;
+}
+
+/* 非生效的那一层置灰但仍可读 —— 数值始终看得见 */
+.cell-face.dim {
+  opacity: 0.4;
+}
+
+.cell-face.dim:hover:not(:disabled) {
+  opacity: 1;
+}
+
+/* ── 固定底部工具栏 ─────────────────────────────────────────── */
+
+/* 常驻底栏 —— 外壳 grid 的第三行,不随内容滚动 */
+.toolbar {
+  min-width: 0;
+  height: 44px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+  padding: var(--caliper-space-7) var(--caliper-space-12);
+  background: var(--framer-color-bg);
+  border-top: 1px solid var(--framer-color-divider);
+  /* 两级标签的兜底:最小态仍放不下时在这里裁掉,不把画布撑宽 */
+  overflow: hidden;
+}
+
+/* 底栏按钮 —— 完整文案下不收缩,这样 scrollWidth > clientWidth 才能被
+   ResizeObserver 量到、触发两级标签切换。之前 flex:0 1 auto 会让按钮
+   静默收缩,溢出测不出来,两个「Sync…」就永远分不清了。 */
+.toolbar button {
+  min-width: 0;
+  flex: 0 0 auto;
+  width: auto;
+  height: 22px;
+  padding: 0 var(--caliper-space-8);
+  white-space: nowrap;
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-medium);
+}
+
+/* 最小态仍放不下才允许收缩到 ellipsis —— 正常不该触发(Página+Sitio ≈ 90px) */
+.toolbar.compact button {
+  flex: 0 1 auto;
+}
+
+.toolbar .toolbar-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* auto-sync 开着时,Sync page 降级成的状态指示 —— 不是按钮,不可点不可聚焦 */
+.toolbar-status {
+  flex: 0 0 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--caliper-space-5);
+  height: 22px;
+  padding: 0 var(--caliper-space-8);
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-medium);
+  color: var(--framer-color-text-secondary);
+}
+
+.toolbar.compact .toolbar-status {
+  flex: 0 1 auto;
+}
+
+.toolbar-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── 覆盖率芯片(底栏左侧)────────────────────────────────── */
+
+.coverage-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--caliper-space-6);
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+  font-weight: var(--caliper-weight-regular);
+  cursor: pointer;
+}
+
+.coverage-chip:disabled {
+  opacity: 0.5;
+}
+
+.coverage-ring {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+
+.coverage-ring .ring-bg {
+  stroke: color-mix(in srgb, var(--framer-color-tint) 25%, transparent);
+}
+
+.coverage-ring .ring-fg {
+  stroke: var(--framer-color-tint);
+}
+
+/* 底栏展开箭头要提高本体视觉重量(真机反馈太小)。
+   之前这里写 14×14,却被后面一条 .toolbar .caret 的 10×6 压扁成又小又扁;
+   现在只保留这一条尺寸规则,并定到 16×16。hit area 仍是整个 chip(高 22)。 */
+.coverage-chip .caret {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  opacity: 0.9;
+  transition: transform 0.15s ease;
+}
+
+.coverage-chip .caret.open {
+  transform: rotate(180deg);
+}
+
+/* ── 轴向角标 / 偏离 / 瞬时状态 ─────────────────────────────── */
+
+.tf .cell-face.has-marker {
+  padding-right: calc(var(--caliper-space-12) + var(--caliper-space-6) + var(--caliper-space-4));
+}
+
+.cell-axis {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-style: normal;
+  font-size: var(--caliper-font-10);
+  font-weight: var(--caliper-weight-semibold);
+  /* 之前 8px / 0.4 太小太浅，看不清哪格是哪个轴 */
+  opacity: 0.62;
+  pointer-events: none;
+}
+
+.cell-face.bound .cell-axis {
+  opacity: 0.8;
+}
+
+.cell-face {
+  position: relative;
+}
+
+/* 已偏离：绑着 variable 但画布值对不上 */
+.cell-face.drifted {
+  border-color: var(--caliper-warning);
+  border-style: dashed;
+}
+
+.cell-face.bound.drifted {
+  background: color-mix(in srgb, var(--caliper-warning) 70%, transparent);
+  border-color: var(--caliper-warning);
+}
+
+.picker-drift {
+  padding: var(--caliper-space-2) var(--caliper-space-6);
+  font-size: var(--caliper-font-10);
+  color: var(--caliper-warning);
+}
+
+/* pick 器顶部状态条(UnresolvedBanner)的出口按钮容器。
+   两个按钮并排共用这个容器 —— 不换行(white-space:nowrap)、不截断(不设 overflow),
+   放不下时由调用方退到短标签(规格-状态文案 宽度预算)。 */
+.picker-banner-actions {
+  display: flex;
+  gap: var(--caliper-space-6);
+  padding-top: var(--caliper-space-2);
+}
+
+.picker-banner-actions .picker-item {
+  flex: 1 1 0;
+  width: auto;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* 单按钮(unresolved 的「保留数值」出口)保持原来的左对齐读法 */
+.picker-banner-actions .picker-item:only-child {
+  justify-content: flex-start;
+}
+
+.status-line {
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-tint);
+}
+
+.status-line.error {
+  color: var(--caliper-danger);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--caliper-space-4);
+}
+
+/* 整块不可用（如没开布局的 padding/gap） */
+.box-control.unavailable {
+  opacity: 0.45;
+}
+
+.box-control .why {
+  font-style: normal;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+/* ── 固定横幅（在工具栏正上方）───────────────────────────────── */
+
+.banner-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 44px;   /* 常驻底栏高度 */
+  z-index: 29;
+  padding: var(--caliper-space-5) var(--caliper-space-12);
+  font-size: var(--caliper-font-11);
+  line-height: 1.45;
+  background: var(--framer-color-bg-secondary);
+  border-top: 1px solid var(--framer-color-divider);
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+}
+
+.banner-bar .banner {
+  background: none;
+  padding: 0;
+  flex: 1;
+}
+
+/* ui-full-audit D2:同步进度时,横幅顶边挂一条 2px 进度条(tint)。
+   宽度由 App 层按 (pageIndex+1)/pageCount 或 pageDone/pageNodes 写进
+   --banner-progress;没有确定比例时走 .indeterminate 的滑动动画。 */
+.banner-bar--progress::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: var(--caliper-space-2);
+  width: calc(var(--banner-progress, 0) * 100%);
+  max-width: 100%;
+  background: var(--framer-color-tint);
+  pointer-events: none;
+}
+
+.banner-bar--progress.indeterminate::before {
+  width: 30%;
+  animation: banner-progress-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes banner-progress-slide {
+  from { left: -30%; }
+  to { left: 100%; }
+}
+
+/* ui-full-audit P1-B:同步报告里的行内警示行(文字 + 右侧文字按钮)——
+   原来写在 JSX 内联 style 里,收进这里复用 .link。 */
+.banner-inline-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--caliper-space-8);
+  flex-wrap: wrap;
+}
+
+.banner-inline-row .link {
+  flex: 0 0 auto;
+  height: auto;
+  padding: 0;
+  font-size: var(--caliper-font-11);
+  cursor: pointer;
+}
+
+/* 只读时按钮禁用 —— 原内联写法在 readOnly 下不设 color(继承 .warn 琥珀色),
+   .link 的 tint 会把禁用态染成蓝色;这里显式继承回警示色,行为不变。 */
+.banner-inline-row .link:disabled {
+  color: inherit;
+}
+
+.banner.report {
+  position: relative;
+}
+
+/* 标题行 = 横向(标题 + 关闭图标),关闭只挤标题;正文行独占整宽 */
+.banner-title-row {
+  display: flex;
+  /* 关闭图标始终与右上角对齐(标题首行 cap height 顶部),
+     不是与标题行垂直居中 */
+  align-items: flex-start;
+  gap: var(--caliper-space-8);
+  min-width: 0;
+}
+
+.banner-title {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 跨页取帧诊断 —— 开发专属,生产不渲染 */
+.frame-diag {
+  margin-top: 6px;
+  padding-top: var(--caliper-space-6);
+  border-top: 1px solid var(--framer-color-divider);
+  font-size: var(--caliper-font-10);
+  line-height: 1.5;
+  color: var(--framer-color-text-secondary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.frame-diag-head {
+  color: var(--framer-color-text-tertiary);
+}
+
+.dismiss {
+  /* 关闭图标在标题行右上角,只挤占标题的横向空间,不干扰下方正文 */
+  flex: 0 0 auto;
+  /* 用 flex 居中，而不是靠字形基线碰运气 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--caliper-radius-4);
+  color: var(--framer-color-text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+
+}
+
+.dismiss:hover {
+  background: var(--framer-color-divider);
+  color: var(--framer-color-text);
+}
+
+/* ── 审计分屏 ───────────────────────────────────────────────── */
+
+.split-pane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 44px;   /* 常驻底栏高度 */
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  background: var(--framer-color-bg);
+  border-top: 1px solid var(--framer-color-divider);
+  /* author 2026-09-14 修正:Coverage 面板上沿**保留**轻微 elevation 用于和内容区
+     区分层级(见下面的 ::before),但面板下沿与 footer 之间不能有任何投影 ——
+     Coverage + footer 是同一连续区域。因此禁用 box-shadow(它的模糊会越过下沿),
+     top edge elevation 改成只画在上沿之上的伪元素。依据 docs/UI视觉规范.md。 */
+}
+
+/* Top-edge elevation:8px 高的渐变贴在面板上沿之外(上沿之上),越靠上越透明。
+   `top: -8px` 让阴影物理上只存在于上沿之上 —— 下沿与 footer 的接缝零投影。
+   颜色走 --framer-color-text 混透明,深浅主题自动跟随。 */
+.split-pane::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 8px;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--framer-color-text) 12%, transparent),
+    transparent
+  );
+}
+
+.split-handle {
+  height: 8px;
+  flex: 0 0 8px;
+  cursor: ns-resize;
+  position: relative;
+}
+
+.split-handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  width: 28px;
+  height: 2px;
+  margin-left: -14px;
+  border-radius: 2px;
+  background: var(--framer-color-divider);
+}
+
+.split-handle:hover::after {
+  background: var(--framer-color-tint);
+}
+
+.split-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--caliper-space-8);
+  padding: 0 var(--caliper-space-12) var(--caliper-space-4);
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text-tertiary);
+}
+
+/* 标题(`Coverage · this page`)是这一屏的主标题 —— 字号更大更显眼 */
+.split-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-medium);
+  color: var(--framer-color-text);
+}
+
+.split-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 var(--caliper-space-12) var(--caliper-space-10);
+}
+
+/* 审计打开时，横幅要让到分屏上面去 */
+.split-pane ~ .banner-bar {
+  display: none;
+}
+
+/* ui-full-audit D2:Coverage 抽屉打开时,进度 / 错误 / 同步报告 / 合流横幅
+   不再被上面这条吞掉 —— keep-above-split(同特异性、靠后书写)重新显示,
+   bottom 由 App 层内联按抽屉实高抬起,不遮抽屉操作。 */
+.split-pane ~ .banner-bar.keep-above-split {
+  display: flex;
+  z-index: 30;
+}
+
+/* ── variable 当前值（右侧 60% 透明度）─────────────────────────── */
+
+.variable-value {
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text);
+  opacity: 0.6;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 继承态的 placeholder 数字用 tertiary 色 —— 灰、不是值,
+   和 .lib-search input::placeholder 同一个惯例(不许新造灰) */
+.variable-value-input::placeholder {
+  color: var(--framer-color-text-tertiary);
+}
+
+.toolbar button.on:not(.coverage-chip) {
+  background: var(--framer-color-tint);
+  color: var(--caliper-on-tint);
+}
+
+/* 审计抽屉展开时,覆盖率芯片进入选中态 —— 和底栏其它 .on 按钮同一个语言。
+   通用 `.toolbar button.on:not(.coverage-chip)` 刻意排除它(芯片不能套通用内边距)。 */
+.coverage-chip.on {
+  background: var(--framer-color-tint);
+  color: var(--caliper-on-tint);
+  padding: 0 var(--caliper-space-8);        /* 原本 padding:0 —— 有了底色就必须给内边距,否则字贴边 */
+  border-radius: var(--caliper-radius-6);    /* 和底栏其它按钮一致 */
+}
+
+.coverage-chip.on .ring-bg { stroke: rgb(255 255 255 / 35%); }
+.coverage-chip.on .ring-fg { stroke: var(--caliper-on-tint); }
+
+
+/* ── 联动开关芯片（标题行，不与格子重叠）───────────────────── */
+
+.box-head {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+}
+
+.box-head > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.link-chips {
+  display: flex;
+  gap: var(--caliper-space-2);
+}
+
+.link-chips .chip {
+  min-width: 22px;
+  height: 18px;
+  padding: 0 var(--caliper-space-6);
+  background: none;
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-pill);
+  font-size: var(--caliper-font-9);
+  line-height: 1;
+  color: var(--framer-color-text-tertiary);
+  cursor: pointer;
+}
+
+.link-chips .chip:hover:not(:disabled) {
+  border-color: var(--framer-color-tint);
+  color: var(--framer-color-text);
+}
+
+.link-chips .chip.on {
+  background: var(--framer-color-tint);
+  border-color: var(--framer-color-tint);
+  color: var(--caliper-on-tint);
+}
+
+.link-chips .chip:disabled {
+  opacity: 0.4;
+}
+
+/* ── 预设条 ─────────────────────────────────────────────────── */
+
+.preset-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-3);
+  padding: var(--caliper-space-6) var(--caliper-space-8);
+  border-radius: var(--caliper-radius-6);
+  background: var(--framer-color-bg-secondary);
+}
+
+.preset-bar select {
+  flex: 1;
+  /* 预设条的 surface 是 bg-secondary,原生控件默认 bg-tertiary
+     与它太接近,选择器和 New preset 读起来像禁用。用现有 token 给控件一个
+     明确的面(bg 底 + divider 描边),只为拉开 control / panel 层级;
+     不是主按钮、不加阴影,也不重做整个 Preset 区。 */
+  background: var(--framer-color-bg);
+  border: 1px solid var(--framer-color-divider);
+  box-sizing: border-box;
+  /* ui-full-audit P1-B:同心圆角 —— 外 6 / 内 4,控件别露出外圈圆弧 */
+  border-radius: var(--caliper-radius-4);
+}
+
+/* No preset 占位态 —— 只弱化「关着时显示的那行字」,不用 opacity
+   (会带淡下拉箭头),只改 color;下拉里的选项显式回正文色(它是正经选项,
+   不许继承 select 的淡化色)。跟进:control surface 已与背景区分后,
+   tertiary 的占位字仍容易被读成 disabled,提升到 secondary —— 它只是占位提示,
+   不是禁用;真实 disabled 另有独立视觉状态。 */
+.preset-bar select.placeholder {
+  color: var(--framer-color-text-secondary);
+}
+
+.preset-bar select option {
+  color: var(--framer-color-text);
+}
+
+.preset-bar .row button {
+  padding: 0 var(--caliper-space-8);
+  white-space: nowrap;
+}
+
+/* New preset(以及命名行的 Create)与选择器同一套控件面,
+   和 bg-secondary 的预设条拉开层级;仍是普通 secondary 动作 ——
+   不加 tint 底色、不加阴影。.link(Modified 行)排除在外。 */
+.preset-bar .row button:not(.link) {
+  background: var(--framer-color-bg);
+  border: 1px solid var(--framer-color-divider);
+  box-sizing: border-box;
+  /* ui-full-audit P1-B:同心圆角 —— 外 6 / 内 4,和选择器同一套 */
+  border-radius: var(--caliper-radius-4);
+}
+
+.preset-bar .link {
+  margin: 0;
+}
+
+/* 新建预设的属性勾选行 —— 三个 checkbox 一排,FR 的「Marge intérieure」
+   最长,允许换行到两行;不许写死 px 宽度。 */
+.preset-include {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.preset-include .check-row {
+  width: auto;
+}
+
+/* ── 标签页 + 语言切换 ──────────────────────────────────────── */
+
+/* 审计按钮里的开合箭头 */
+.toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--caliper-space-5);
+}
+
+/* 覆盖率芯片箭头的尺寸与旋转统一由 .coverage-chip .caret 定义。
+   这里曾有一条 10×6 的 .toolbar .caret 把 14×14 的 SVG 压扁,是 icon 太小的根因;
+   删除后不再覆盖,避免同名 caret 出现两套尺寸。 */
+
+/* 审计分组项：之前挤成一坨，给点呼吸 */
+.audit-group .usage {
+  padding: var(--caliper-space-4) 0;
+}
+
+.audit-group .link {
+  text-align: left;
+  white-space: normal;
+}
+
+/* ── 统一的 hover / press 行为 ───────────────────────────────
+   规则只有一条：灰按钮 hover 成更亮的灰，蓝按钮 hover 成更亮的蓝。
+   之前 .on 的蓝色被基础 button:hover 的灰色盖掉，展开审计后按钮
+   一碰就变灰，看着像被禁用了。 */
+
+button:not(:disabled) {
+  transition: background-color 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+}
+
+/* 灰(默认) */
+.tf button:not(.framer-button-primary):not(.on):not(.bound):not(.link):not(.danger):not(:disabled):hover,
+.toolbar button:not(.framer-button-primary):not(.on):not(:disabled):hover,
+.picker-item:not(.on):not(:disabled):hover,
+.picker-check:not(.on):not(:disabled):hover,
+/* 共享 neutral 变体:链接按钮(<a class="btn-ghost">)也走同一套「背景变色」 */
+.btn-ghost:not(:disabled):hover {
+  background: color-mix(in srgb, var(--framer-color-bg-secondary) 60%, var(--framer-color-text) 8%);
+}
+
+.tf button:not(.framer-button-primary):not(.on):not(.bound):not(.link):not(.danger):not(:disabled):active,
+.toolbar button:not(.framer-button-primary):not(.on):not(:disabled):active,
+.btn-ghost:not(:disabled):active {
+  background: color-mix(in srgb, var(--framer-color-bg-secondary) 60%, var(--framer-color-text) 14%);
+}
+
+/* 蓝(选中态 / 主按钮)—— hover 提亮而不是变灰 */
+.toolbar button.on:not(:disabled):hover,
+.seg button.on:not(:disabled):hover,
+.link-chips .chip.on:not(:disabled):hover,
+.framer-button-primary:not(:disabled):hover,
+.tf .cell-face.bound:not(:disabled):hover {
+  background: color-mix(in srgb, var(--framer-color-tint) 82%, white 18%);
+  color: var(--caliper-on-tint);
+}
+
+.toolbar button.on:not(:disabled):active,
+.seg button.on:not(:disabled):active,
+.link-chips .chip.on:not(:disabled):active,
+.framer-button-primary:not(:disabled):active,
+.tf .cell-face.bound:not(:disabled):active {
+  background: color-mix(in srgb, var(--framer-color-tint) 88%, black 12%);
+}
+
+/* 补 :focus —— framer.css 深色模式 `[data-framer-theme="dark"] button:focus`
+   (0,3,1) 会压掉 `.seg button.on`(0,2,0) 的蓝底:点击瞬间焦点还在按钮上 → 变灰,
+   点别处焦点移走 → 蓝回来。用同一套 `.on` 约定把三个控件族一起钉住。 */
+.toolbar button.on:not(:disabled):focus,
+.seg button.on:not(:disabled):focus,
+.link-chips .chip.on:not(:disabled):focus,
+.tf .cell-face.bound:not(:disabled):focus:not(:hover):not(:active) {
+  background: var(--framer-color-tint);
+  color: var(--caliper-on-tint);
+}
+
+/* 已绑定的格子同理 */
+.cell-face.bound:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--framer-color-tint) 82%, white 18%);
+}
+
+/* ── 弹层(portal + fixed，见 Popover.tsx)────────────────────
+   挂在 body 上，所以不会被 .tf 的滚动容器或插件窗口裁掉。
+   具体坐标由 JS 每次打开时量，这里只管外观。 */
+
+.popover {
+  z-index: 100;
+  /* ui-full-audit P1-B:同心圆角 —— padding 3 + 外 7 = 内 4(与 --caliper-radius-4 同心) */
+  padding: var(--caliper-space-3);
+  border-radius: var(--caliper-radius-7);
+  border: 1px solid var(--framer-color-divider);
+  background: var(--framer-color-bg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 28%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+  overflow-y: auto;
+}
+
+/* 弹层是「定高滚动容器」—— maxHeight 由 Popover.tsx:56 按窗口高度量出。
+   行高必须固定,显示区变矮时只许滚,不许压行。
+   为什么会压:本文件第 27 行的控件基线 `:where(.panel, .popover, .dialog) button
+   { flex-shrink: 1 }` 覆盖掉了 framer.css 的 flex-shrink:0,而 framer.css 又给 button
+   写了 overflow:hidden —— flex 的 min-height:auto 只在 overflow:visible 时才有内容下限,
+   所以这些行能被压到 0;压缩把高度赤字吃干净,overflow-y:auto 永远没机会出滚动条。
+   用 `> *` 而不是 `> .picker-item`:1px 的 .picker-sep(div,默认 flex-shrink:1,
+   内容下限 0)会先消失,.picker-raw / .picker-new / .picker-detail 同理。 */
+.popover > * {
+  flex-shrink: 0;
+}
+
+/* 箭头指示：浮层本体的一部分 —— 12px 旋转方块骑在浮层边缘,
+   面板底色 + divider 描边,与面板无缝衔接(2026-12-22 owner:箭头不该被强调);
+   旋转角由 Popover.tsx 内联 transform 给(45° 朝上 / 225° 朝下) */
+.popover-arrow {
+  z-index: 101;
+  width: 12px;
+  height: 12px;
+  background: var(--framer-color-bg);
+  border-top: 1px solid var(--framer-color-divider);
+  border-left: 1px solid var(--framer-color-divider);
+  pointer-events: none;
+}
+
+/* ── 导入 / 导出 ────────────────────────────────────────────── */
+
+/* ── 导入 / 导出(设计稿 block-IMPORT/EXPORT)────────────────── */
+
+.io-box {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-6);
+}
+
+/* Agent 一节:一行说明 + 整行主按钮;剪贴板不可用时多出一个只读文本框 */
+.tf .agent-hint {
+  margin: 0;
+  color: var(--framer-color-text-secondary);
+  font-size: var(--caliper-font-11);
+  line-height: 1.45;
+}
+
+.tf .agent-fallback {
+  height: 96px;
+}
+
+/* Frame 9 —— 粘贴框:276×40 基准,可手动拉高 */
+/* FILL 的 textarea —— 同样压过基线的 .tf textarea(0,1,1) */
+.tf .io-text {
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  max-height: 200px;
+  resize: vertical;
+  box-sizing: border-box;
+  padding: var(--caliper-space-3) var(--caliper-space-6);
+  border-radius: var(--caliper-radius-4);
+  border: 1px solid var(--framer-color-divider);
+  background: var(--framer-color-bg-secondary);
+  color: var(--framer-color-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--caliper-font-10);
+  line-height: 1.45;
+}
+
+.io-text:focus {
+  outline: none;
+  border-color: var(--framer-color-tint);
+}
+
+/* 按钮行 —— FILL 宽,两按钮平分(设计稿 ie-buttons 134×2 + gap 8 = 276) */
+.io-buttons {
+  display: flex;
+  gap: var(--caliper-space-8);
+}
+
+.io-buttons button {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 var(--caliper-space-10);
+  font-size: var(--caliper-font-11);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* FILL 的整行按钮,文字居中(基线默认左对齐) */
+  justify-content: center;
+}
+
+/* 共享 secondary / neutral 按钮面 —— 「白底 + divider 描边 + 圆角 4」的唯一实现。
+   由 ui/Button.tsx 的 primitive 统一产出(同时支持 <button> 与 <a>);
+   hover / active / focus 一律继承下面「统一的 hover / press 行为」那一组规则,
+   调用方不许再自己改描边、阴影或 hover。`.io-ghost` 是 IO 区沿用的历史别名,
+   同一条规则里一起给,避免出现第二份实现。 */
+.btn-ghost,
+.io-buttons .io-ghost {
+  background: var(--framer-color-bg);
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-4);
+  color: var(--framer-color-text);
+}
+
+/* 开发期专属的探针入口区 */
+.block-dev {
+  margin-top: 4px;
+  padding-top: var(--caliper-space-10);
+  border-top: 1px solid var(--framer-color-divider);
+}
+
+.block-dev .dev-note {
+  margin: 4px 0 0;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+/* Merge / Replace —— HUG + 右对齐(设计稿 Frame 8:merge-replace 77×14,x=199) */
+.io-links {
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--caliper-space-8);
+}
+
+/* Merge / Replace = link 样式:蓝字无底,HUG 不收不撑 */
+.io-links .link {
+  flex: 0 0 auto;
+  height: auto;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--framer-color-tint);
+  font-size: var(--caliper-font-10);
+  cursor: pointer;
+}
+
+.io-links .link:disabled {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* D5:导入回退提示行 —— 紧凑、克制,300px 窄宽零溢出 */
+.io-rollback-row {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-8);
+  padding: var(--caliper-space-6) var(--caliper-space-8);
+  margin-bottom: var(--caliper-space-8);
+  background: var(--framer-color-bg-secondary);
+  border-radius: var(--caliper-radius-4);
+  font-size: var(--caliper-font-10);
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.io-rollback-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--framer-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.io-rollback-note {
+  display: block;
+  font-size: var(--caliper-font-9);
+  color: var(--framer-color-text-tertiary);
+  margin-top: 2px;
+}
+
+.io-rollback-btn {
+  flex: 0 0 auto;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--framer-color-tint);
+  font-size: var(--caliper-font-10);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* ── 分区折叠行(SelectionZone 的 LayerSection)───────────────── */
+
+.layer-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-6);
+}
+
+.layer-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+  width: 100%;
+  padding: var(--caliper-space-4) var(--caliper-space-6);
+  border-radius: var(--caliper-radius-6);
+  color: var(--framer-color-text);
+  /* 整行就是点击热区—— hover 反馈和可点区域一样大 */
+  cursor: pointer;
+}
+
+
+/* hover 无底色 —— 和 Library 的 .lib-group-summary 对齐,
+   折叠头的底色统一由 .collapsible-header 管理,这里不再另起 */
+
+/* Layer 分区头 —— 比 Library 分组头大一号(12px),共用件的差异用 variant 表达 */
+.layer-section-toggle {
+  gap: var(--caliper-space-6);
+  flex: 0 1 auto;
+  padding: 0;
+  border-radius: var(--caliper-radius-6);
+  color: inherit;
+  font-size: var(--caliper-font-12);
+}
+
+.layer-section-title {
+  flex: 0 0 auto;
+}
+
+.layer-section-divider {
+  flex: 1;
+  min-width: 0;
+  height: 1px;
+  background: var(--framer-color-divider);
+}
+
+.layer-section-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* 它 stopPropagation 不展开,而且是数值文本 —— 用户要选要复制 */
+  cursor: text;
+}
+
+/* 展开态:摘要恒在标题行右侧(见 LayerSection),不再有下方独立一行 */
+
+/* chip 行(All/Sides + 联动):标题下方单独一行,**右对齐**(用户 2026-08-13) */
+.layer-section-chips {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--caliper-space-6);
+  padding: var(--caliper-space-3) var(--caliper-space-6) 0;
+}
+
+.layer-section-head.unavailable .layer-section-title {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* ── 预设条────────────────── */
+
+/* Modified —— 状态,不是按钮 */
+.preset-modified {
+  font-size: var(--caliper-font-11);
+  color: var(--caliper-warning);
+  white-space: nowrap;
+}
+
+/* Modified 行:状态 + Revert + Update preset,三个平级 */
+.preset-modified-row {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-12);
+  padding: var(--caliper-space-2) 0 0;
+}
+
+.preset-modified-row button.link {
+  /* (0,2,1) 且更靠后 → 压过 .tf .row button(0,2,1) 的 padding: 0 10px;
+      Modified 是 <span> 没有 padding,补这里才让三者 gap 等距。 */
+  height: auto;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--framer-color-tint);
+  font-size: var(--caliper-font-10);
+  cursor: pointer;
+}
+
+.preset-summary {
+  margin-top: 2px;
+}
+
+/* (2026-09-14 定稿):Modified 行**不占位** —— 只在真的偏离时条件渲染,
+   高度随内容动态变化。不许再用 .placeholder / visibility:hidden 预留稳定槽位,
+   那会在 summary 下方留出无意义空白。 */
+
+/* ── Preset 区重做─────────────────────────────────
+   一行 = 一个预设,点整行展开。
+   收起态:三角 + 名字(左)+ 覆盖属性摘要(右)—— 没有输入框、没有按钮。
+   展开态:逐条 bindings + `+ Add property` + Apply/Rename/Delete。
+   视觉复用 VariableRow 与 Layer 分区头,不另造一套。 */
+
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+  min-width: 0;
+}
+
+.preset-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Preset 行头 —— 11px,行高节奏 2px 上下内边距 */
+.preset-row-head {
+  gap: var(--caliper-space-6);
+  flex: 0 1 auto;
+  padding: var(--caliper-space-2) 0;
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+}
+
+.preset-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-row-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preset-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-4);
+  padding: var(--caliper-space-4) 0 var(--caliper-space-2) 18px;
+  min-width: 0;
+}
+
+/* 预设里的每个属性一节 —— 复用 Layer 页「分区头 + 方框九宫格」的读法 */
+.preset-property {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-4);
+  min-width: 0;
+}
+
+/* Preset 属性头 —— 11px,零内边距(和 Layer 分区头同一读法) */
+.preset-property-head {
+  gap: var(--caliper-space-6);
+  flex: 0 1 auto;
+  padding: 0;
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+}
+
+.preset-property-label {
+  flex: 0 0 auto;
+}
+
+.preset-property-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* All/Sides chip 行 —— 和 Layer 页 .layer-section-chips 同一读法:右对齐 */
+.preset-property-chips {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--caliper-space-6);
+  padding: var(--caliper-space-3) 0 0;
+}
+
+.preset-add {
+  display: flex;
+  padding-top: var(--caliper-space-2);
+}
+
+/* 任务书 的形态:全宽描边行,`+ Add property` 在左、▾ 在右
+   (用 flex:1 撑满,不用 width:100% —— 后者会被 .tf button 基线规则压掉) */
+.preset-add-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--caliper-space-4);
+  height: 22px;
+  padding: 0 var(--caliper-space-8);
+  background: none;
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-4);
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.preset-add-btn > span {
+  flex: 1;
+  text-align: left;
+}
+
+.preset-add-btn:hover {
+  border-color: var(--framer-color-tint);
+}
+
+.preset-add-popover {
+  min-width: 120px;
+}
+
+/* Property removal uses the shared SVG, a right-aligned row and mandatory confirmation. */
+.preset-remove-property {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  align-self: flex-end;
+  gap: var(--caliper-space-4);
+  min-height: 28px;
+  padding: var(--caliper-space-4) 0;
+  margin: var(--caliper-space-4) 0 0 auto;
+  background: none;
+  border: none;
+  color: var(--caliper-danger);
+  font-size: var(--caliper-font-10);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.preset-remove-property:disabled {
+  color: var(--framer-color-text-tertiary);
+  cursor: default;
+}
+
+/* `+ Add property` 里被搁置属性的右侧小字 —— 点之前就知道会还原 */
+.preset-restore-mark {
+  color: var(--framer-color-text-tertiary);
+  font-size: var(--caliper-font-9);
+}
+
+.preset-all-covered {
+  margin: 0;
+  font-size: var(--caliper-font-10);
+}
+
+.preset-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--caliper-space-6);
+  padding-top: var(--caliper-space-6);
+  border-top: 1px solid var(--framer-color-divider);
+}
+
+/* 动作行的红色垃圾桶图标保持 22×22、无内边距(和 Variable 页一致) */
+.preset-row-actions button.danger-icon {
+  width: 18px;
+  padding: 0;
+}
+
+.preset-rename-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── 同步按钮状态点 / 勾(B4)───────────────────────────────── */
+
+.sync-state {
+  margin-left: 2px;
+  display: inline-flex;
+  align-items: center;
+  font-style: normal;
+}
+
+/* 待同步的圆点 —— 跟随所在按钮的文字色:蓝底主按钮上是白的,否则蓝点蓝底看不见
+   (用户 2026-08-13)。pending=圆点 / done=✓ 的区分靠形状,不靠颜色。 */
+.sync-state.pending {
+  color: inherit;
+}
+
+/* 待同步圆点改用真 CSS 圆点(决策 #8),不再用字面 `•` —— 字形自带
+   左侧边距会让「圆点和文字的距离」随字体漂。currentColor 跟随所在按钮文字色:
+   蓝底主按钮上是白的,普通按钮上跟文字色(用户 2026-08-13,决策不改)。 */
+.sync-state.pending::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* 勾选 icon 跟随所在按钮文字色 —— 蓝底主按钮上不该是硬编码绿。
+   所有 button 里的 icon 默认 currentColor,例外要在代码里写明理由(操作规范 )。 */
+.sync-state.done {
+  color: inherit;
+}
+
+/* B3:Sync site 的待同步数 —— 数字替掉圆点(不再加新元素)。
+   等宽数字防抖动;颜色 inherit,蓝底主按钮上和勾 / 圆点同一套规则。 */
+.sync-state.count {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Sync site 首次确认弹窗(B5)────────────────────────────── */
+
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgb(0 0 0 / 40%);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  /* 上留白可压缩、左右恒 12(与 .panel 内容区一致)、底部保底;
+     面板矮时弹窗能滚,不被切。align-items: flex-start 保持不动 —— 弹窗贴上不贴中是既有设计。 */
+  padding: clamp(var(--caliper-space-16), 12vh, 140px) var(--caliper-space-12) var(--caliper-space-16);
+  overflow-y: auto;
+}
+
+.dialog {
+  /* 跟着容器缩,不再写死 260;矮面板时内容可滚 */
+  width: min(260px, 100%);
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  padding: var(--caliper-space-12);
+  border-radius: var(--caliper-radius-7);
+  background: var(--framer-color-bg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 28%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-10);
+}
+
+.dialog h4 {
+  margin: 0;
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-medium);
+}
+
+.dialog p {
+  margin: 0;
+  font-size: var(--caliper-font-11);
+  line-height: 1.5;
+  color: var(--framer-color-text-secondary, var(--framer-color-text-tertiary));
+  /* Details 弹窗逐条列问题 —— 保留换行,每条一行 */
+  white-space: pre-line;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--caliper-space-6);
+}
+
+/* 动作按钮 —— 横排放不下时整组竖排(用实际布局量,不写死断点);
+   竖排时每个按钮 FILL 宽,顺序:蓝色主按钮最上 → 次级 → Cancel 拉开。 */
+.dialog-actions .dialog-action {
+  flex: 1 1 max-content;
+  min-width: min(96px, 100%);
+  white-space: nowrap;
+  height: auto;
+  min-height: 26px;
+  max-width: 100%;
+}
+
+/* Cancel 和上面的主操作拉开 —— 横排是左侧 8px,竖排是上方 8px */
+.dialog-actions .dialog-cancel {
+  margin-left: 8px;
+}
+
+.dialog-actions.stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.dialog-actions.stacked .dialog-action,
+.dialog-actions.stacked .dialog-cancel {
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 0;
+}
+
+.dialog-actions.stacked .dialog-cancel {
+  margin-top: 8px;
+}
+
+/* ── 设置页(SettingsPanel 重构,逐项还原设计稿)────────────── */
+
+.tf h3.block-title {
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-medium);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--framer-color-text);
+}
+
+/* block-LANGUAGE:标签与下拉同一行,gap 16 */
+.tf .block-lang {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--caliper-space-16);
+}
+
+.block-lang .block-title {
+  flex: 0 0 auto;
+}
+
+.block-lang select {
+  flex: 1;
+  height: 22px;
+}
+
+.check-row {
+  display: flex;
+  /* 靠上对齐 —— 选项标签在法/西语下会换行,勾选框必须锚定第一行。
+     光学补偿数值由渲染台量过(见 R27 验收回报 ):勾选框中心 vs 第一行
+     cap height 中心,差值取整进 .check-row input 的 margin-top。 */
+  align-items: flex-start;
+  gap: var(--caliper-space-6);
+  font-size: var(--caliper-font-11);
+}
+
+/* block-RESET —— 两个整宽 danger 按钮竖排。Reset 是动作本身,
+   不是「可跳过的确认」,不进 Confirmations 一节。 */
+.block-reset .reset-button {
+  width: 100%;
+}
+
+/* block-THINGS:整栏一个折叠开关,默认收起;展开是 6 条 bullet */
+.things-fold {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+}
+
+/* summary 已挂 .collapsible-header —— flex 由它管,这里只留
+   字号 / 颜色 / marker 隐藏;三角复用 .collapsible-header .tri */
+.things-fold summary {
+  font-size: var(--caliper-font-12);
+  color: var(--framer-color-text);
+  gap: var(--caliper-space-4);
+  list-style: none;
+}
+
+.things-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.things-title {
+  min-width: 0;
+}
+
+/* summary 变体的三角旋转由 details[open] 驱动(和 .lib-group 同一套) */
+.things-fold[open] .tri {
+  transform: rotate(90deg);
+}
+
+.notes {
+  margin: 4px 0 0;
+  padding-left: var(--caliper-space-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-5);
+  font-size: var(--caliper-font-11);
+  line-height: 1.5;
+  color: var(--framer-color-text-secondary, var(--framer-color-text-tertiary));
+}
+
+.notes li {
+  list-style: disc;
+}
+
+/* block-ABOUT 的元信息行(设计稿 Frame 10:Caliper for Framer + V0.1) */
+.about-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--caliper-space-6);
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+/* Frame 13 —— 作者卡:padding 10 · 卡内 gap 8 · 底色 framer/bg-tertiary · align-items:center */
+.about-card {
+  padding: var(--caliper-space-10);
+  /* ui-full-audit P1-B:同心圆角 —— 卡片外 6 / 内部控件内 4 */
+  border-radius: var(--caliper-radius-6);
+  background: var(--framer-color-bg-tertiary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--caliper-space-8);
+  text-align: center;
+}
+
+/* 设计稿是卡片下 7 个平级子项、统一 gap 8 —— 不再分组(gap 12 / gap 6 那两套已删) */
+
+.about-made {
+  margin: 0;
+  font-size: var(--caliper-font-10);
+  line-height: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--framer-color-text-tertiary);
+  white-space: pre-line;   /* 两行文案:…zhangxiaodesign,\naka */
+}
+
+.elliot-wordmark {
+  color: var(--framer-color-text);   /* fill=currentColor,深色模式可见 */
+  display: block;
+}
+
+.about-intro {
+  margin: 0 auto;
+  max-width: 300px;
+  font-size: var(--caliper-font-10);
+  line-height: 14px;   /* Mono/10 的行高 */
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--framer-color-text);   /* framer-color-text,不是 tertiary */
+}
+
+.about-check,
+.about-enjoy {
+  margin: 0;
+  text-align: center;
+  font-size: var(--caliper-font-10);
+  line-height: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--framer-color-text-tertiary);
+}
+
+/* 三链接行:gap 3、居中、占满宽(设计稿 Frame 11) */
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: var(--caliper-space-3);
+  align-items: center;
+  justify-content: center;
+}
+
+/* U08:窄窗口时每个作者链接是一个完整按钮单元 —— 不把网站按钮压成残片，
+   空间不足时整项换到下一行；icon-only 继续沿用自己的固定宽度。 */
+.about-links .about-link {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* Instagram / 小红书等小按钮自成一组:窄窗时整组折到下一行,
+   网站长按钮独占第一行(不被压缩着硬塞一个小按钮);宽窗时两组同排。
+   自然响应:换不换行只由可用宽度 + flex-wrap 决定,不写死截图宽度。
+   依据见 docs/UI视觉规范.md。 */
+.about-links-social {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--caliper-space-3);
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* 作者卡外链按钮:这里只管**尺寸与排布**(高度 / 内边距 / inline-flex / 图标间距)。
+   按钮「面」与 hover / focus / theme 行为一律继承共享的 .btn-ghost 变体
+   (由 ui/Button.tsx 产出)—— 不再自绘白底 / 阴影 / hover 描边,和全项目
+   「hover 变背景色」的语言保持一致。 */
+.about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--caliper-space-4);
+  height: 22px;
+  padding: 0 var(--caliper-space-10);
+  font-size: var(--caliper-font-11);
+  line-height: 16px;
+  text-decoration: none;
+}
+
+/* 图标按钮:继承 padding 0 10,宽度由图标 + 两侧 padding 撑(IG 34 / GH 35,设计稿如此) */
+.about-link.icon-only {
+  flex: 0 0 auto;
+  padding: 0 var(--caliper-space-10);
+  justify-content: center;
+}
+
+/* ── 横向溢出防线 ──────────────────────────────────
+   插件面板 html / body / #root 原来没有任何 overflow-x 约束,
+   一个不肯收缩的 flex 子项就能把整块画布向右撑宽。三层:
+   1. 根容器锁死宽度 + 隐藏溢出 —— 是保险,不是修法(真凶仍要逐项修,
+      否则只是把溢出藏起来,按钮还是点不到)
+   2. 常驻 flex 行(折叠头 / box-head / 工具栏 / .row)都允许收缩
+   3. 折叠头右端的 ModeSeg / LinkChips 极窄时允许压缩,文字放不下省略 */
+
+html,
+body,
+#root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.layer-section-head,
+.box-head,
+.toolbar,
+.row {
+  min-width: 0;
+}
+
+/* 折叠头右端的段控件 / 联动芯片 —— 与标题挤在同一行,极窄时压缩而不是撑破 */
+.seg,
+.link-chips {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.seg button,
+.link-chips .chip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Library 重构──────────────────────────────── */
+
+/* 工具条(B8 `337:8842`):搜索 grow · chip + New HUG · gap 4 · 高 22 */
+.lib-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-4);
+  min-width: 0;
+}
+
+/* filter —— 白底 + 描边 + radius 4,放大镜在左、输入框吃满剩余宽度 */
+.lib-search {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-4);
+  height: 22px;
+  padding: 0 var(--caliper-space-8);
+  box-sizing: border-box;
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-bg);
+  color: var(--framer-color-text-tertiary);
+}
+
+.lib-search:focus-within {
+  border-color: var(--framer-color-tint);
+}
+
+.lib-search svg {
+  flex: 0 0 auto;
+}
+
+.lib-search input {
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  outline: none;
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text);
+}
+
+.lib-search input::placeholder {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* View chip —— 和 filter 同款外框,只是不 grow */
+.view-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--caliper-space-4);
+  height: 22px;
+  padding: 0 var(--caliper-space-6);
+  box-sizing: border-box;
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-bg);
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.view-chip:hover {
+  border-color: var(--framer-color-tint);
+}
+
+.view-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* + New —— 描边按钮,add 图标 + 文字(设计稿 `431:31083`) */
+.lib-new {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--caliper-space-2);
+  height: 22px;
+  padding: 0 var(--caliper-space-10);
+  box-sizing: border-box;
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-bg);
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+  /* 去掉 semibold —— 与 view chip 同高同圆角同边框同字号,字重不该不一样 */
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lib-new:hover {
+  border-color: var(--framer-color-tint);
+}
+
+/* View chip 下拉里的两段标签(Group by / Sort by) */
+.view-pop-label {
+  padding: var(--caliper-space-2) var(--caliper-space-6);
+  font-size: var(--caliper-font-9);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--framer-color-text-tertiary);
+}
+
+.view-popover {
+  min-width: 150px;
+}
+
+/* 分组折叠 —— 组头 16 高 · Medium 11 · #808080(设计稿 B8 group) */
+.lib-group,
+.lib-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-8);
+  min-width: 0;
+}
+
+.lib-group > summary,
+.lib-subgroup > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-4);
+  height: 16px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--caliper-text-quaternary);
+  font-size: var(--caliper-font-11);
+  font-weight: var(--caliper-weight-medium);
+  min-width: 0;
+}
+
+.lib-group > summary::-webkit-details-marker,
+.lib-subgroup > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* 折叠三角:展开指下(rotate 90)/ 收起指右 */
+.lib-group > summary .tri,
+.lib-subgroup > summary .tri {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  transition: transform 0.12s ease;
+}
+
+.lib-group > summary .tri,
+.lib-subgroup > summary .tri {
+  transform: rotate(90deg);
+}
+
+.lib-group:not([open]) > summary .tri,
+.lib-subgroup:not([open]) > summary .tri {
+  transform: none;
+}
+
+.lib-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* namespace 子组缩进一层(设计稿 B8 `337:8949` pl-12) */
+.lib-subgroup {
+  padding-left: var(--caliper-space-12);
+}
+
+/* 列表 variable 行 —— 白底、无左边框、pl-16 缩进在组头下面(B8 VariableRow) */
+.lib-variable {
+  border-left: none;
+  padding-left: var(--caliper-space-16);
+}
+
+.lib-variable .variable-value {
+  opacity: 1;
+  /* 值列不参与 grow —— 由名字行 flex:1 1 auto 顶到右端 */
+  flex: 0 0 auto;
+}
+
+/* Unused 组:默认收起,弱化一点 */
+.lib-group.unused > summary {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* ── 刻度栏(之二 库界面)──────────────────────────────────
+   变量页最上面一行:标题就是折叠头,默认收起;展开是基准输入 + 倍数表格 + 一行灰字。
+   视觉全部复用现有分组头 / 输入框 / 表格文本,不新造控件风格。 */
+.lib-scale {
+  gap: var(--caliper-space-6);
+}
+
+/* 🔴 收起时必须真的藏起来:UA 样式表的 `details > :not(summary){display:none}` 优先级
+   低于作者写的 display:flex,不补这一条收起态会露出输入的灰底(截图实测) */
+.lib-scale:not([open]) > .lib-scale-body {
+  display: none;
+}
+
+.lib-scale-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-8);
+  padding-left: var(--caliper-space-16);
+  min-width: 0;
+}
+
+/* 基准 —— 标签 + 数字输入(和改名行同一个输入形态,不另造) */
+.lib-scale-base {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-8);
+  min-width: 0;
+}
+
+.lib-scale-label {
+  flex: 0 0 auto;
+  color: var(--framer-color-text-tertiary);
+  font-size: var(--caliper-font-11);
+}
+
+.lib-scale-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 倍数表格 —— 倍数 · 像素 · 引用(引用数可点,点了跳到第一个引用它的 variable) */
+.lib-scale-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-scale-table th {
+  text-align: left;
+  font-size: var(--caliper-font-10);
+  font-weight: var(--caliper-weight-medium);
+  color: var(--caliper-text-quaternary);
+  padding: 0 0 var(--caliper-space-4);
+}
+
+.lib-scale-table td {
+  padding: var(--caliper-space-3) 0;
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text);
+  border-top: 1px solid var(--framer-color-divider);
+}
+
+.lib-scale-table th:last-child,
+.lib-scale-table td:last-child {
+  text-align: right;
+}
+
+/* 引用数:表格里的一个数,但可点 —— 用现有 .link 的字色,去掉按钮自带的内边距。
+   framer.css 把 button 设成 display:flex(块级),会贴着单元格左边、无视 text-align;
+   这里显式收回成 inline-block,才跟着表头一起靠右。 */
+.lib-scale-count {
+  display: inline-block;
+  /* 数字本身只有几像素宽 —— 给足点击热区,文字仍贴着最右边(和表头对齐) */
+  min-width: var(--caliper-space-16);
+  text-align: right;
+  padding: 0;
+  font-size: inherit;
+  height: auto;
+  cursor: pointer;
+}
+
+.lib-scale-empty {
+  margin: 0;
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text-tertiary);
+}
+
+/* 表格下方一行灰字:数字 ↔ 刻度互转、关掉刻度,交给 Agent 用 CLI */
+.lib-scale-hint {
+  margin: 0;
+  font-size: var(--caliper-font-9);
+  line-height: 1.4;
+  color: var(--framer-color-text-tertiary);
+}
+
+/* ── B7 首次上手空态──────────────────────────────── */
+
+.b7 {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-10);
+}
+
+.b7-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+}
+
+.b7-title {
+  margin: 0;
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-medium);
+  color: var(--framer-color-text);
+}
+
+.b7-subtitle {
+  margin: 0;
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text-secondary, var(--framer-color-text-tertiary));
+}
+
+.b7-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-6);
+}
+
+/* 引导卡(OnboardingCard `41:201`):白底 · 描边 · radius 6 · padding 10 · gap 10 */
+.onboard-card {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--caliper-space-10);
+  padding: var(--caliper-space-10);
+  box-sizing: border-box;
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-6);
+  background: var(--framer-color-bg);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.onboard-card:hover {
+  border-color: var(--framer-color-tint);
+}
+
+.onboard-emoji {
+  flex: 0 0 auto;
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.onboard-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-3);
+}
+
+/* 标题 + 徽标放进同一个横向 auto-layout —— 徽标 flex:0 0 auto,
+   标题自然让位,提前折行不重叠。不再写死 padding-right(64px 是按英文
+   Recommended 量的,法语 / 日语宽度不同会重叠)。 */
+.onboard-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+  min-width: 0;
+}
+
+.onboard-title {
+  min-width: 0;
+  font-size: var(--caliper-font-11);
+  font-weight: var(--caliper-weight-semibold);
+  color: var(--framer-color-text);
+}
+
+.onboard-desc {
+  font-size: var(--caliper-font-10);
+  line-height: 14px;
+  color: var(--framer-color-text-tertiary);
+}
+
+/* Recommended 徽标 —— 描边 tint + tint 字(设计稿 `327:17278`)。
+   不再 absolute,跟着标题行排;flex:0 0 auto 不被压缩。 */
+.onboard-badge {
+  flex: 0 0 auto;
+  padding: var(--caliper-space-1) var(--caliper-space-6);
+  border: 1px solid var(--framer-color-tint);
+  border-radius: var(--caliper-radius-pill);
+  font-size: var(--caliper-font-9);
+  line-height: 12px;
+  color: var(--framer-color-tint);
+}
+
+/* ── 审计半屏 O11 ─────────────────────────────────────────
+   抽屉外壳 = SplitPane(.split-pane);组头 = 与 Library 同一个 .lib-group;
+   值列 = variableValueColumn() 渲染成 .audit-signature。 */
+
+.audit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-4);
+}
+
+/* 作用域副行 —— `{bound}/{total} bound` 是辅助信息,tertiary 10px。
+   百分比已删(底栏芯片已经显示)。 */
+.audit-scope {
+  margin: 0;
+  font-size: var(--caliper-font-10);
+  line-height: 16px;
+  color: var(--framer-color-text-tertiary);
+}
+
+.audit-mixed {
+  color: var(--caliper-warning);
+}
+
+/* 分段 + 排序 chip 一行 */
+.audit-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--caliper-space-8);
+  margin: 2px 0 4px;
+}
+
+/* Coverage 分组 —— 结构复用 Library,层级通过 CollapsibleHeader variant 表达 */
+.audit-group {
+  margin: 0;
+}
+
+.audit-group > .audit-group-summary {
+  height: 18px;
+  color: var(--framer-color-text-secondary, var(--framer-color-text-tertiary));
+  font-weight: var(--caliper-weight-semibold);
+}
+
+.audit-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 一条 entry:整行是展开器,右端 ⌖ / Adopted ✓ */
+.usage.audit-entry {
+  padding: var(--caliper-space-2) 0;
+}
+
+.audit-entry-row {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+  min-width: 0;
+}
+
+.audit-expander {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+  margin: 0;
+  padding: var(--caliper-space-2) 0;
+  text-align: left;
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+  line-height: 14px;
+}
+
+/* 点开 entry 后左边的三角要转 90° —— 和 Layer/Preset 折叠三角同一套 */
+.audit-expander .tri {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--framer-color-text-tertiary);
+  transition: transform 0.12s ease;
+}
+
+.audit-expander .tri.open {
+  transform: rotate(90deg);
+}
+
+/* 值列 —— variableValueColumn 的输出,和 VariableRow 右侧同读法 */
+.audit-signature {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--caliper-space-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  color: var(--framer-color-text);
+}
+
+/* U08:签名文字必须落在自己的 block 盒里才有真 ellipsis。inline-flex 容器上的
+   text-overflow 不会作用于匿名 flex item,真机是硬裁切。文字盒可收缩;
+   主断点 ★ 是它的兄弟节点(flex:0 0 auto),不参与裁切、固定保留。 */
+.audit-signature-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* U08:窄窗下长 breakpoint signature 不许再挤掉尾部 count(如 `(6)`)。
+   count 取 0 0 auto = 不收缩、按内容完整占位;负空间只由可收缩的
+   .audit-signature 承担,先被 ellipsis。max-width:100% 是极端情况的兜底:
+   连 count 单独都超过整行时才允许它自己省略,避免溢出压住右侧定位按钮。 */
+.audit-count {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--framer-color-text-tertiary);
+  font-size: var(--caliper-font-10);
+}
+
+/* ⌖ —— 在画布上选中这些图层 */
+.audit-locate {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--caliper-space-2);
+  color: var(--framer-color-text-tertiary);
+}
+
+.audit-locate:hover {
+  color: var(--framer-color-tint);
+}
+
+/* 全绑了 → Adopted ✓ 留在原位(不删条目) */
+.audit-adopted {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--caliper-space-3);
+  font-size: var(--caliper-font-10);
+  color: var(--caliper-success);
+}
+
+/* 展开的编辑器:两行 —— bind 行 + create 行 */
+.audit-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-4);
+  padding: var(--caliper-space-4) 0 var(--caliper-space-2) var(--caliper-space-16);
+}
+
+.audit-actions .row {
+  display: flex;
+  gap: var(--caliper-space-4);
+}
+
+.audit-actions select {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  height: 22px;
+}
+
+.audit-actions input {
+  flex: 1 1 auto;   /* 吃剩余宽度,不许被 px 槽挤掉 */
+  min-width: 0;
+  height: 22px;
+}
+
+/* 浅灰建议名 —— 打开编辑器时按 category + 值自动填,光标全选 */
+.audit-suggest {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* Create 空名字点了之后的黄提示 */
+.audit-name-warn {
+  border-color: var(--caliper-warning) !important;
+}
+
+.audit-warn {
+  margin: 0;
+  color: var(--caliper-warning);
+}
+
+/* Mixed 组 —— 只显示不参与批量 Adopt */
+.audit-mixed-group .usage.audit-entry {
+  border-top: none;
+}
+
+.split-outdated {
+  flex: 0 0 auto;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-warning, var(--caliper-warning));
+}
+
+/* 刷新按钮 —— 无底色 icon(深色模式三档特异性一起压,操作规范 ),
+   图标用 IconRefresh(design/Icons/UI Icons/Icon=refresh.svg);
+   数据过期时图标和 Outdated 文字一起变琥珀 #d97706。 */
+.split-refresh {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  height: 22px;
+  width: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none !important;
+  border: none;
+  border-radius: var(--caliper-radius-4);
+  color: var(--framer-color-text-tertiary);
+  cursor: pointer;
+}
+
+.split-refresh:hover,
+.split-refresh:focus {
+  color: var(--framer-color-text);
+  background: none !important;
+}
+
+.split-refresh:active {
+  background: none !important;
+}
+
+.split-refresh.outdated {
+  color: var(--caliper-warning);
+}
+
+.split-refresh.outdated {
+  width: auto;
+  gap: var(--caliper-space-4);
+  padding: 0 var(--caliper-space-6);
+}
+
+/* ── S01b Layer 空态 ───────────────────────────────────── */
+
+.s01b {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-6);
+  margin-top: 8px;
+}
+
+.s01b .hint {
+  margin: 0;
+}
+
+.s01b-divider {
+  height: 1px;
+  background: var(--framer-color-divider);
+}
+
+.s01b-coverage {
+  margin: 0;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-secondary);
+}
+
+.s01b-review {
+  align-self: flex-start;
+  height: 22px;
+  padding: 0 var(--caliper-space-10);
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-bg);
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-11);
+  cursor: pointer;
+  justify-content: center;
+}
+
+.s01b-review:hover {
+  border-color: var(--framer-color-tint);
+  color: var(--framer-color-tint);
+}
+
+/* framer-button-primary 是主按钮,内容必须居中 —— 基线默认左对齐会把它顶到左边 */
+.framer-button-primary {
+  justify-content: center;
+}
+
+/* ── 断点呈现 P0 ─────────────────────────────────────
+
+   生效阶梯(VariableLadder):每档一位、当前档不透明 + 600、其余沿用
+   .variable-value 的 60% 透明;位置与断点一一对应(从宽到窄)。 */
+
+.ladder-slot {
+  display: inline-block;
+}
+
+.ladder-slot.ladder-cur {
+  opacity: 1;
+  font-weight: var(--caliper-weight-semibold);
+}
+
+.ladder-sep {
+  opacity: 0.5;
+  margin: 0 1px;
+}
+
+/* 详情区位于滚动列表外，悬停只更换内容。 */
+.picker-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--caliper-space-2);
+  margin: 2px 0 0;
+  padding: var(--caliper-space-4) var(--caliper-space-6) var(--caliper-space-5);
+  background: var(--framer-color-bg);
+  border-top: 1px solid var(--framer-color-divider);
+  font-size: var(--caliper-font-10);
+  /* 自适应折行 —— 固定行高会截断内容,改回正常行高,允许换行 */
+  line-height: 1.45;
+  color: var(--framer-color-text);
+}
+
+/* 断点名 + 数字是一个整体 —— 超宽时收缩名称、保留数值。
+   分隔符 · 是唯一的常规断点,五语言(日文断点名更长)都靠它换行。 */
+.picker-detail-bp {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.picker-detail-text {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.picker-detail-bp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-detail-bp-value {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.picker-detail-bp.inherited {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* (定稿):数字套浅色圆角 chip —— 和 Layer 页格子 .cell-face 同源的
+   视觉语言(带底 = 可编辑)。只包数字、不包断点名;只加底、不改字色
+   (自有值仍正文色 / 继承值仍 tertiary,靠 .picker-detail-bp.inherited 那条);
+   不许用下划线(用户已否)。水平 padding 不增高行 —— 详情条是 sticky 底栏,
+   撑高弹层 = 不过关。 */
+.picker-detail-bp-value.editable {
+  cursor: pointer;
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-bg-secondary);
+  padding: 0 var(--caliper-space-2);
+}
+
+.picker-detail-bp-value.editable:hover,
+.picker-detail-bp-value.editable:focus-visible {
+  /* hover 底色加深一档(bg-secondary → divider),字色仍然不动 */
+  background: var(--framer-color-divider);
+  outline: none;
+  text-decoration: none;
+}
+
+/* 编辑中的输入框 —— 与数字同高同行,不改行高 */
+.picker-detail-bp-input {
+  width: 3.4em;
+  min-width: 0;
+  height: 1.45em;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 var(--caliper-space-2);
+  border: none;
+  border-bottom: 1px solid var(--framer-color-tint);
+  border-radius: 0;
+  background: transparent;
+  color: var(--framer-color-text);
+  font-size: var(--caliper-font-10);
+  line-height: 1.45;
+  font-family: inherit;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.picker-detail-bp-input:focus {
+  outline: none;
+}
+
+/* 继承来的数字走 placeholder —— tertiary 色,不是值 */
+.picker-detail-bp-input::placeholder {
+  color: var(--framer-color-text-tertiary);
+}
+
+.picker-detail-bp b {
+  font-weight: var(--caliper-weight-semibold);
+}
+
+.picker-detail-hint {
+  color: var(--framer-color-text-tertiary);
+}
+
+/* ── DEV 溢出监视器(开发专属)────────────────────────
+   常驻右下角徽标;零溢出时整个 holder 0×0,不占布局、不打扰。
+   生产构建里整个组件被 import.meta.env.DEV 摇掉,这里不会命中。 */
+.dev-overflow-holder {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: visible;
+}
+
+.dev-overflow-badge {
+  position: fixed;
+  right: 6px;
+  bottom: 50px;
+  z-index: 100;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--caliper-space-4);
+  height: 20px;
+  padding: 0 var(--caliper-space-8);
+  border: none;
+  border-radius: 10px;
+  background: var(--caliper-danger);
+  color: var(--caliper-on-tint);
+  font-size: var(--caliper-font-11);
+  font-weight: var(--caliper-weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+}
+
+.dev-overflow-badge:hover {
+  filter: brightness(1.08);
+}
+
+/* ── 引导高亮(Import JSON / Set values manually 跳页后) ── */
+
+.region-highlight {
+  outline: 2px solid var(--framer-color-tint);
+  outline-offset: 2px;
+  border-radius: var(--caliper-radius-6);
+  transition: outline-color 300ms ease;
+}
+
+.region-highlight.region-highlight-fade {
+  outline-color: transparent;
+}
+
+/* ── 断点名后的主断点 ★ 图标 ────────────────────────── */
+
+.bp-label {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bp-label-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp-label-star {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  vertical-align: -1px;
+  /* ★ 是断点身份标记,不是绑定状态 —— 跟文字色,不借用 tint
+     (tint 在这套系统里已等于「已绑定」,定过) */
+  color: inherit;
+}
+
+/* 审计签名里的 ★ 同样去掉 tint —— 跟签名文字色 */
+.audit-sig-star {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 1px;
+  vertical-align: -1px;
+  color: inherit;
+}
+
+/* ── 顶层崩溃兜底 ─────────────────────────────────────
+
+   只在渲染期抛异常时出现(ErrorBoundary)。要求很低:说清发生了什么、
+   保证数据没丢、给一个能点的出口。技术细节只在检修模式下露出来。 */
+
+/* 🔴 `.panel` 本体是 `display: grid` + `grid-template-rows: auto 1fr auto`
+   (TabBar / content / BottomBar)。崩溃屏只有两个子元素,套那套栅格会被 1fr 拉变形 ——
+   所以这里整个换成 flex column,不是在栅格上打补丁。 */
+.panel.crash {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--caliper-space-10);
+  padding: var(--caliper-space-12);
+  overflow-y: auto;   /* 面板被拖很矮时也要能读完,别把按钮挤没 */
+}
+
+/* 同源:崩溃屏也是定高 flex column + overflow-y:auto。Reload 按钮吃
+   本文件第 27 行基线的 flex-shrink:1 + framer.css 的 overflow:hidden,面板拖到很矮时
+   会被压成 0 高 —— 唯一的出口按钮消失。行 3043 的注释要的是「能滚」,不是「能压」。 */
+.panel.crash > * {
+  flex-shrink: 0;
+}
+
+.crash-banner {
+  gap: var(--caliper-space-6);
+}
+
+.crash-title {
+  font-weight: var(--caliper-weight-semibold);
+}
+
+/* 技术细节:比正文再弱一档,可选中好让用户抄进 bug report */
+.crash-detail {
+  color: var(--caliper-text-quaternary);
+  font-size: var(--caliper-font-10);
+  user-select: text;
+  word-break: break-word;
+}
+
+/* byline —— 挂在 `Caliper for Framer / V…` 那行底下,读作它的副标题。
+   和 .about-meta-row 同一档(tertiary 10px),所以两行读起来是一个块,不是两条信息。 */
+.about-tagline {
+  margin: 0;
+  font-size: var(--caliper-font-10);
+  color: var(--framer-color-text-tertiary);
+}
+
+/* 断点详情条必须说明这是「谁」的值 —— 它跟着高亮行走,
+   和上方的绑定芯片 / 漂移提示可能不是同一个 variable。 */
+.picker-detail-name {
+  min-width: 0;
+  max-width: 100%;
+  /* 长 variable 名优先换行到 2 行,仍放不下才由 line-clamp 省略;
+     完整名字保留在组件的 title/tooltip 里,不丢信息。
+     不用 nowrap + 单行 ellipsis —— 真机反馈一级标题被截得太狠。 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  /* 标题最多占两行,且不参与纵向收缩 —— 不许挤坏下方断点/数值网格。 */
+  flex: 0 0 auto;
+  font-weight: var(--caliper-weight-semibold);
+  color: var(--framer-color-text);
+}
+
+/* 格子弹层 Modified 的两个出口是按钮,不是散文。
+   owner 2026-09-05 拍板(推翻 两条互相矛盾的说法):
+   Revert = tint/primary(默认建议,安全、影响单个图层、可恢复),
+   Update = secondary(改的是 variable 本身,会波及所有用它的图层,且下次 Sync 才发作)。
+   :not(:only-child) 把 unresolved 那种单按钮出口排除在外,视觉不动。
+   两条选择器都比 App.css:1470 那条通用 .picker-item hover 更特异,和源序无关。 */
+.picker-banner-actions .picker-item:not(:only-child):not(.primary) {
+  background: var(--framer-color-bg-tertiary);
+  font-weight: var(--caliper-weight-semibold);
+}
+
+.picker-banner-actions .picker-item:not(:only-child):not(.primary):not(:disabled):hover {
+  background: var(--framer-color-bg-secondary);
+}
+
+.picker-banner-actions .picker-item.primary {
+  background: var(--framer-color-tint);
+  color: var(--caliper-on-tint);
+  font-weight: var(--caliper-weight-semibold);
+}
+
+.picker-banner-actions .picker-item.primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--framer-color-tint) 82%, white 18%);
+}
+
+.picker-banner-actions .picker-item.primary:disabled {
+  opacity: 0.5;
+}
+
+/* ── 触达区扩张 ────────────────────────────────────────────────
+   视觉尺寸一律不动,只用透明伪元素把可点区域撑到相邻【可点】控件之间。
+   🔴 每条 inset 都按实测空隙算:相邻控件的 gap 只取一半,面板内边距取满。
+   🔴 不许照抄 -9px 去凑 40x40 —— 行距只有 25/27px,那样上下两行的同名
+      按钮会互相压住,点谁全看叠放顺序。 */
+.variable-clear-value { position: relative; }
+.variable-clear-value::after {
+  content: "";
+  position: absolute;
+  /* 上下:行距 25(22 + .values gap 3)→ 每边 1;左:.value gap 6 取半 3;
+     右:.tf 右内边距 12 取满。→ 37x24 */
+  inset: -1px -12px -1px -3px;
+}
+
+.danger-icon { position: relative; }
+.danger-icon::after {
+  content: "";
+  position: absolute;
+  /* 上:.values margin-bottom 6 取半 3;下:.hint 是纯文本,同取 3;
+     左:.tf .row gap 6 取半 3;右:12。→ 33x28 */
+  inset: -3px -12px -3px -3px;
+}
+
+.audit-locate { position: relative; }
+.audit-locate::after {
+  content: "";
+  position: absolute;
+  /* 上下:entry 行距 27 → 每边 2;左:.audit-entry-row gap 6 取半 3
+     (左邻 .audit-expander 也是按钮);右:.split-body 右内边距 12。→ 33x26 */
+  inset: -2px -12px -2px -3px;
+}
+
+.dismiss { position: relative; }
+.dismiss::after {
+  content: "";
+  position: absolute;
+  /* 上:.banner-bar 上内边距 5 取 4(横幅是 absolute,不许伸到横幅外面
+     去抢正文的点击);下 4;左:.banner-title-row gap 8 取半 4;
+     右:margin-right 已经吃掉 3,剩 9 取满。→ 29x24 */
+  inset: -4px -9px -4px -4px;
+}
+
+.picker-detail-bp-value.editable { position: relative; }
+.picker-detail-bp-value.editable::after {
+  content: "";
+  position: absolute;
+  /* 上下:.picker-detail 的 padding 4 / 5 取满(条内没有别的可点元素);
+     左右:` · ` 分隔符两侧各 ~3px 取半。→ ~22x24 */
+  inset: -4px -3px -5px -3px;
+}
+
+/* Coverage diagnostics are opt-in; preserve wrapping at the default panel width. */
+.coverage-diagnostics { padding: var(--caliper-space-8); font-size: var(--caliper-font-10); }
+.coverage-diagnostics pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+
+/* Modified 的两个数值来源：只给当前冲突档着色，不染整行或其他变量。 */
+.picker-raw-conflict > span,
+.picker-raw-conflict > input,
+.ladder-slot.value-conflict,
+.picker-detail-bp-value.value-conflict,
+.picker-detail-bp-input.value-conflict {
+  color: var(--caliper-warning);
+}
+.picker-raw-conflict > input {
+  background: color-mix(in srgb, var(--caliper-warning) 10%, var(--framer-color-bg-secondary));
+}
+
+.about-username { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.about-username:hover { color: var(--framer-color-tint); }
+.about-username:focus-visible,
+.about-link:focus-visible { outline: 2px solid var(--framer-color-tint); outline-offset: 2px; }
+.about-link.about-rednote { width: 34px; box-sizing: border-box; padding: 0; }
+/* 原始批准 SVG 作为 mask，尺寸取 Figma 164:7777，颜色随 Framer 主题。 */
+.about-rednote-icon {
+  display: block;
+  width: 20px;
+  height: 7px;
+  flex: 0 0 auto;
+  background: currentColor;
+  mask: url("./assets/rednote-logo-outline.svg") center / contain no-repeat;
+}
+
+/* Slot text occupies only the space left beside its marker. */
+.cell-text { min-width: 0; overflow: hidden; }
+
+/* Picker lists scroll independently; the detail card is a separate fixed overlay. */
+.popover.slot-picker { overflow: hidden; }
+.slot-picker > .picker-options {
+  flex: 1 1 auto;
+  min-height: 28px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+  overscroll-behavior: contain;
+}
+.picker-options > * { flex-shrink: 0; }
+/* U07:矮/窄窗口里 16 档详情会高于可用高度。详情卡是固定定位的浮层,
+   落在视口内的上界由 variableDetailCard.ts 的 placeCard 算好(内联 max-height),
+   内容超出时卡片自身滚动 —— 弹层本体不再为 8/16 档最坏高度预留空间。 */
+.variable-detail-card {
+  /* 挂在 .popover 的 DOM 内,但 position: fixed 的包含块是视口:
+     既不会被 .popover 的 overflow 裁掉,点卡片也不会被判定成 outside-close。
+     宽度由 variableDetailCard.ts 的 resolveCardWidth 给出(picker 的约 70%,
+     明显窄于主列表,左侧让出 variable-name browsing lane),所以这里不再写死宽度;
+     max-width 只兜底极窄视口。 */
+  z-index: 110;
+  max-width: calc(100vw - var(--caliper-space-12));
+  box-sizing: border-box;
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-7);
+  background: var(--framer-color-bg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 28%);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 卡片自带描边,内部详情不再需要旧的「与上方列表分隔」顶边。 */
+.variable-detail-card > .picker-detail {
+  border-top: none;
+  margin: 0;
+}
+.picker-detail-grid { display: grid; gap: var(--caliper-space-2) var(--caliper-space-8); }
+.picker-detail-grid .picker-detail-bp { height: 16px; gap: var(--caliper-space-3); }
+.picker-detail-grid .picker-detail-bp-value { font-variant-numeric: tabular-nums; }
+.picker-detail-grid .picker-detail-bp-name { white-space: nowrap; }
+
+/* 名字输入框 + 超长红字提示(不用 maxLength 截断)—— 输入框上方,整行左侧起 */
+.name-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.name-field > input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.name-limit-hint {
+  color: var(--caliper-danger);
+  font-size: var(--caliper-font-10);
+  line-height: 1.2;
+}
+
+/* 孤儿格子显示退休名单里的原名字(删除线 + 琥珀),不再显示随机短码 */
+.cell-deleted-name {
+  text-decoration: line-through;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 第 5 条:只读项目整体提示 */
+.permission-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+}
+
+/* ── ui-full-audit P1-A #7:搜索 / Coverage 筛选 0 命中空态 ────────────────
+   之前搜出 0 条、或「未绑定」筛完 0 项,下方就是一片空白 —— 用户不知道
+   是插件坏了还是真没有。空态说清原因,并给一个能继续的出口。 */
+
+/* 搜索框内的清空按钮:只在有输入时出现,图标 12×12、tertiary,hover 落 divider */
+.lib-search-clear {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--caliper-radius-4);
+  background: none;
+  color: var(--framer-color-text-tertiary);
+  cursor: pointer;
+}
+
+.lib-search-clear:hover {
+  color: var(--framer-color-text);
+  background: var(--framer-color-divider);
+}
+
+/* 空态提示:沿用 .hint 的正文节奏,只补一点上间距 */
+.lib-search-empty,
+.audit-unbound-empty {
+  margin: 0;
+  padding: var(--caliper-space-6) 0;
+}
+
+/* 「查看全部值」出口:和 .picker-item 同族的文字按钮,不自造灰 */
+.audit-show-all {
+  margin: 0 0 0 var(--caliper-space-6);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--framer-color-tint);
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.audit-show-all:hover {
+  text-decoration: underline;
+}
+
+/* ── 算式 2.0 & 统一搜索框 ────────────────────────────────────────────── */
+.picker-raw.expr-mode {
+  gap: var(--caliper-space-4);
+}
+.picker-expr-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-tint-dimmed);
+  color: var(--framer-color-tint);
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-semibold);
+}
+.picker-raw.expr-mode .picker-raw-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+.picker-expr-preview {
+  max-height: 68px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.picker-autofix-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--caliper-space-4);
+  padding: var(--caliper-space-2) var(--caliper-space-6);
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-bg-tertiary);
+  color: var(--framer-color-text-secondary);
+  font-size: var(--caliper-font-10);
+}
+.picker-autofix-pill > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.picker-autofix-pill code {
+  color: var(--framer-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-scale-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-1);
+  max-height: 112px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--caliper-space-2);
+  border-bottom: 1px solid var(--framer-color-divider);
+}
+.picker-scale-near {
+  margin-left: var(--caliper-space-4);
+  padding: 0 var(--caliper-space-4);
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-tint-dimmed);
+  color: var(--framer-color-tint);
+  font-size: var(--caliper-font-10);
+}
+.blur-confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-6);
+  padding: var(--caliper-space-8);
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-6);
+  background: var(--framer-color-bg-secondary);
+}
+.blur-confirm-title {
+  font-size: var(--caliper-font-12);
+  font-weight: var(--caliper-weight-semibold);
+  color: var(--framer-color-text);
+}
+.blur-confirm-body {
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text-secondary);
+  line-height: 1.4;
+}
+.blur-confirm-check {
+  display: flex;
+  align-items: center;
+  gap: var(--caliper-space-6);
+  font-size: var(--caliper-font-11);
+  color: var(--framer-color-text-secondary);
+  cursor: pointer;
+}
+.blur-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--caliper-space-6);
+}
+.value-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-2);
+}
+.variable-expr-match {
+  display: flex;
+  flex-direction: column;
+  gap: var(--caliper-space-1);
+  padding: var(--caliper-space-2);
+  border: 1px solid var(--framer-color-divider);
+  border-radius: var(--caliper-radius-4);
+  background: var(--framer-color-bg-secondary);
+  max-height: 120px;
+  overflow-y: auto;
+}
+.variable-expr-autofix {
+  margin-top: var(--caliper-space-1);
+}
+.settings-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--caliper-space-8);
+  font-size: var(--caliper-font-12);
+  color: var(--framer-color-text);
+}
+.settings-select-row select {
+  flex: 0 0 auto;
+}
+
+/* ── P1-C 共享原语(Button / Banner) ───────────────────────────────────────── */
+.btn-disabled-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.banner-stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* ui-full-audit P1-B:系统要求减少动态效果时,高频微过渡收成立即 ——
+   0.01ms 保留 transitionend 事件时序,等价于「没有动画」。 */
+@media (prefers-reduced-motion: reduce) {
+  .tri,
+  .caret,
+  button,
+  .region-highlight {
+    transition-duration: 0.01ms !important;
+  }
+
+  /* D2 进度条的不确定态动画同样收掉 */
+  .banner-bar--progress.indeterminate::before {
+    animation: none;
+  }
+}
